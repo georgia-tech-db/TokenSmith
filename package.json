@@ -22,6 +22,7 @@
     "test:integration:ollama": "node tests/integration/ollama-embedding-device.test.mjs",
     "test:integration:gguf": "node scripts/python-dev.mjs integration:gguf",
     "test:eval:local": "node tests/experiments/run-eval-pipeline-local.mjs",
+    "test:eval:cloud": "node tests/experiments/run-eval-pipeline.mjs",
     "test": "npm run test:unit:ts && npm run test:unit:python && npm run test:benchmark && npm run test:integration",
     "coverage": "npm run test:coverage:ts && npm run test:coverage:python && npm run coverage:report",
     "coverage:report": "node scripts/coverage-report.mjs",
