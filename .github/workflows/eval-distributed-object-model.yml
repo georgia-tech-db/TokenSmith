@@ -1,0 +1,141 @@
+name: Evaluation Pipeline (Gemini Embeddings + Gemma 4 26B + Jev)
+
+on:
+  push:
+    branches: [CloudEval, Evaluations, main]
+  workflow_dispatch:
+    inputs:
+      pass_threshold:
+        description: 'Per-case Jev probability threshold (0.0 - 1.0)'
+        required: false
+        default: '0.7'
+      high_threshold:
+        description: 'Jev probability at/above which a case is rated HIGH (defaults to pass_threshold)'
+        required: false
+        default: '0.75'
+      low_threshold:
+        description: 'Jev probability at/above which a case is rated MEDIUM (below this is LOW)'
+        required: false
+        default: '0.4'
+      pass_band:
+        description: "Band(s) that count as a pass: 'high' (strict) or 'medium' (medium or high)"
+        required: false
+        default: 'medium'
+      pass_rate_gate:
+        description: 'Aggregate pass rate required to succeed (0.0 - 1.0)'
+        required: false
+        default: '0.85'
+      embedder_model:
+        description: 'Gemini embedding model name'
+        required: false
+        default: 'gemini-embedding-2'
+      generator_model:
+        description: 'Gemini generator model (Gemma via the Gemini API)'
+        required: false
+        default: 'gemma-4-26b-a4b-it'
+      judge_model:
+        description: 'Jev judge model'
+        required: false
+        default: 'jev-latest'
+  schedule:
+    # Run weekly on Sundays at midnight UTC as a quality regression check
+    - cron: '0 0 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    name: Cloud Retrieval (Gemini) + Gemma 4 26B + Jev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Setup Bundled Python Runtime
+        run: npm run setup:python-runtime
+
+      - name: Restore Gemini Document Embeddings
+        id: cache-embeddings
+        uses: actions/cache/restore@v4
+        with:
+          path: tmp/dom/profile
+          key: gemini-dom-embeddings-${{ hashFiles('tests/dataset/A Distributed Object Model for the Java System.pdf') }}
+
+      - name: Run End-to-End Evaluation Pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JEV_API_TOKEN: ${{ secrets.JEV_API_TOKEN }}
+          PASS_THRESHOLD: ${{ inputs.pass_threshold || '0.7' }}
+          HIGH_THRESHOLD: ${{ inputs.high_threshold || '0.75' }}
+          LOW_THRESHOLD: ${{ inputs.low_threshold || '0.4' }}
+          PASS_BAND: ${{ inputs.pass_band || 'medium' }}
+          PASS_RATE_GATE: ${{ inputs.pass_rate_gate || '0.85' }}
+          EMBEDDER_MODEL: ${{ inputs.embedder_model || 'gemini-embedding-2' }}
+          GENERATOR_MODEL: ${{ inputs.generator_model || 'gemma-4-26b-a4b-it' }}
+          JUDGE_MODEL: ${{ inputs.judge_model || 'jev-latest' }}
+        run: |
+          node tests/experiments/run-eval-pipeline.mjs \
+            --dataset "tests/dataset/DistributedObjectModel.json" \
+            --pdf "tests/dataset/A Distributed Object Model for the Java System.pdf" \
+            --embedder-provider "gemini" \
+            --embedder-model "$EMBEDDER_MODEL" \
+            --generator-provider "gemini" \
+            --generator-model "$GENERATOR_MODEL" \
+            --judge-model "$JUDGE_MODEL" \
+            --out "tmp/dom/evaluation-report.json" \
+            --summary "tmp/dom/evaluation-summary.md" \
+            --threshold "$PASS_THRESHOLD" \
+            --high-threshold "$HIGH_THRESHOLD" \
+            --low-threshold "$LOW_THRESHOLD" \
+            --pass-band "$PASS_BAND" \
+            --pass-rate "$PASS_RATE_GATE"
+
+      - name: Inspect Profile Directory
+        if: always()
+        run: |
+          echo "=== Profile directory contents ==="
+          ls -la tmp/dom/profile || echo "Directory does not exist"
+
+      - name: Save Gemini Document Embeddings Cache
+        if: always() && steps.cache-embeddings.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tmp/dom/profile
+          key: gemini-dom-embeddings-${{ hashFiles('tests/dataset/A Distributed Object Model for the Java System.pdf') }}
+
+      - name: Publish Job Summary
+        if: always()
+        run: |
+          if [ -f tmp/dom/evaluation-summary.md ]; then
+            cat tmp/dom/evaluation-summary.md >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Upload Evaluation Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributed-object-model-eval-results
+          path: |
+            tmp/dom/evaluation-report.json
+            tmp/dom/evaluation-summary.md
+            tmp/dom/profile/**
+          if-no-files-found: warn
+
