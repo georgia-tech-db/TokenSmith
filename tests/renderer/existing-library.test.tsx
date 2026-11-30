@@ -339,3 +339,99 @@ it('opens the empty library’s document form after an export fails', async () =
   await screen.findByRole('region', { name: 'Prepare document folder' })
   expect(f.bridge.createLibrary).not.toHaveBeenCalled()
 })
+
+it('retries timed-out topic extraction for the same PDF without rebuilding its index', async () => {
+  const f = fixture()
+  f.props.onExtractTopics.mockRejectedValueOnce(new Error('The model timed out.'))
+  render(<LibraryWorkspace {...f.props} />)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  await user.click(screen.getByRole('button', { name: 'Extract topics' }))
+  const notice = await screen.findByRole('alert')
+  expect(notice.textContent).toContain('TS-MODEL-003')
+  await user.click(within(notice).getByRole('button', { name: 'Retry topic extraction' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(f.props.onExtractTopics.mock.calls).toEqual([[material.id, cloud.id], [material.id, cloud.id]])
+  expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
+})
+
+it('reloads a failed document report and restores its passages without reindexing', async () => {
+  const f = fixture()
+  f.bridge.preparationReport.mockRejectedValueOnce(new Error('Could not read document details.'))
+  render(<LibraryWorkspace {...f.props} />)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  await user.click(await screen.findByRole('button', { name: 'Reload document details' }))
+  await screen.findByText('Passage content 1')
+  expect(f.bridge.preparationReport.mock.calls).toEqual(Array(2).fill([material.path, document.path, material.id]))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
+})
+
+it('guides a student to a failed file inside a folder and retries the original folder', async () => {
+  const folder: CourseMaterial = { ...material, kind: 'folder', path: '/course', status: 'needsReview', error: 'Some documents need attention.' }
+  const f = fixture({ materials: [folder], documents: [] })
+  f.bridge.preparationReport.mockResolvedValue({ documents: [f.report.documents[0], {
+    title: 'Locked PDF', path: '/course/locked.pdf', status: 'needsReview', chunkCount: 0, chunks: [],
+    error: 'Failed to load document (PDFium: Incorrect password error).'
+  }] })
+  render(<LibraryWorkspace {...f.props} inspectMaterialId={folder.id} />)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Review failed document' }))
+  const reader = within(screen.getByRole('region', { name: 'Prepared document' }))
+  const heading = reader.getByRole('heading', { name: 'Locked PDF' })
+  await waitFor(() => expect(globalThis.document.activeElement).toBe(heading))
+  expect(reader.getByText('Replace locked.pdf in the original folder, then retry the folder.')).toBeTruthy()
+  await user.click(reader.getByRole('button', { name: 'Retry with corrected file in folder' }))
+  expect(f.props.onResumeMaterialIndexing).toHaveBeenCalledExactlyOnceWith(folder.id)
+  expect(f.bridge.pickDocumentFolder).not.toHaveBeenCalled()
+  expect(f.props.onRemoveMaterial).not.toHaveBeenCalled()
+})
+
+it('uses the folder picker to relocate a missing library folder and preserve its settings', async () => {
+  const folder: CourseMaterial = { ...material, path: '/missing', kind: 'folder', status: 'needsReview', error: 'TOKENSMITH_ERROR:{"code":"TS-FILE-002"}' }
+  const f = fixture({ materials: [folder], documents: [] })
+  const pickMaterialFolder = vi.fn().mockResolvedValue({ canceled: false, path: '/moved/course', kind: 'folder' })
+  Object.assign(f.bridge, { pickMaterialFolder })
+  render(<LibraryWorkspace {...f.props} inspectMaterialId={folder.id} />)
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Choose original folder and resume' }))
+  expect(pickMaterialFolder).toHaveBeenCalledOnce()
+  expect(f.bridge.pickDocumentFolder).not.toHaveBeenCalled()
+  expect(f.props.onStartMaterialIndexing).toHaveBeenCalledExactlyOnceWith(folder.id, '/moved/course', search,
+    expect.objectContaining({ preparation: expect.objectContaining(folder.preparation!), preparationModel: cloud }))
+})
+
+it('recovers from choosing a folder as the replacement for a missing PDF', async () => {
+  const f = fixture({ materials: [{ ...material, status: 'needsReview', error: 'TOKENSMITH_ERROR:{"code":"TS-FILE-002"}' }] })
+  f.bridge.pickDocumentFolder.mockResolvedValueOnce({ canceled: false, path: '/wrong', kind: 'folder' })
+    .mockResolvedValueOnce({ canceled: false, path: '/restored.pdf', kind: 'pdf' })
+  render(<LibraryWorkspace {...f.props} inspectMaterialId={material.id} />)
+  const user = userEvent.setup()
+  const locate = await screen.findByRole('button', { name: 'Locate file or folder and resume' })
+  await user.click(locate)
+  await screen.findByText('Choose a replacement document file.')
+  expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
+  await user.click(locate)
+  expect(f.props.onStartMaterialIndexing).toHaveBeenCalledExactlyOnceWith(material.id, '/restored.pdf', search, expect.anything())
+})
+
+it('offers a working model switch when Ollama cannot open', async () => {
+  const local: LocalModel = { ...cloud, id: 'offline', name: 'Local chat', engine: 'ollama' }
+  const failed: CourseMaterial = { ...material, status: 'needsReview', preparation: { ...material.preparation!, modelId: local.id },
+    error: 'TOKENSMITH_ERROR:{"code":"TS-MODEL-001","modelId":"offline","operation":"preparation"}' }
+  const f = fixture({ models: [local, cloud, search], materials: [failed] })
+  const openOllamaApp = vi.fn().mockResolvedValue({ opened: false, message: 'Ollama is not installed.' })
+  Object.assign(f.bridge, { openOllamaApp })
+  render(<LibraryWorkspace {...f.props} inspectMaterialId={failed.id} />)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Open Ollama' }))
+  await screen.findByText('Ollama is not installed.')
+  expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Choose preparation model' }))
+  const picker = screen.getByLabelText('Preparation and chat model')
+  expect(globalThis.document.activeElement).toBe(picker)
+  await user.selectOptions(picker, cloud.id)
+  await user.click(screen.getByRole('button', { name: 'Resume with selected models' }))
+  expect(f.props.onStartMaterialIndexing).toHaveBeenCalledExactlyOnceWith(failed.id, failed.path, search,
+    expect.objectContaining({ preparationModel: cloud }))
+})

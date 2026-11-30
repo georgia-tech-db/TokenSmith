@@ -154,7 +154,7 @@ try {
   assert.ok((await search('packets', [b.material], right, 'keyword')).sources.length)
   await registry.load(a.path)
   assert.deepEqual(await registry.topicInventory(a.collection.id), inventory, 'Index updates retain checkpoints for regeneration')
-  await assert.rejects(savedTopics(), /Extract topics from the indexed documents/, 'Practice cannot use topics from an outdated index')
+  await assert.rejects(savedTopics(), { failure: { code: 'TS-PRACTICE-002' } }, 'Practice must request fresh topics for an outdated index')
   await assert.rejects(registry.saveTopicInventory(inventory, revision), /collection changed/, 'Stale writes cannot overwrite the updated inventory')
   await registry.unload(a.collection.id)
   await registry.unload(b.collection.id)
