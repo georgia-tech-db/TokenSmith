@@ -6,6 +6,20 @@ const { _electron: electron } = await import(process.env.PLAYWRIGHT_MODULE || 'p
 const require = createRequire(import.meta.url)
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+
+async function waitForSavedLibrary(page, collectionTitle, path) {
+ // Rendering the library does not mean the asynchronous state save has finished.
+ // Return the matching snapshot so assertions cannot read an earlier save.
+ const deadline = performance.now() + 15000
+ while (performance.now() < deadline) {
+  const state = await page.evaluate(() => window.tokensmith.loadAppState())
+  if (state?.materials.some(material => material.collectionTitle === collectionTitle && material.path === path)) return state
+  await delay(100)
+ }
+ assert.fail(`Library "${collectionTitle}" (${path}) was not saved within 15 seconds`)
+}
+
 const root=await mkdtemp(join(tmpdir(), 'tokensmith-setup-test-'))
 const folder=`${root}/Student Documents`
 await mkdir(folder);await writeFile(`${folder}/sample.txt`,'A simple student document for testing folder selection.')
@@ -49,7 +63,7 @@ try {
  await preparation.getByRole('button',{name:'Basic Chunking',exact:true}).click()
  await preparation.getByRole('button',{name:'Create library',exact:true}).click()
  await page.getByRole('button',{name:'View documents',exact:true}).waitFor()
- const state=await page.evaluate(()=>window.tokensmith.loadAppState())
+ const state=await waitForSavedLibrary(page,'Student Biology',folder)
  assert.equal(state.materials.length,1);assert.equal(state.materials[0].path,folder);assert.equal(state.materials[0].kind,'folder')
  assert.equal(state.materials[0].status,'paused')
  await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:'Chat',exact:true}).click()
@@ -106,7 +120,7 @@ try {
  await preparation.getByRole('button',{name:'Basic Chunking',exact:true}).click()
  await preparation.getByRole('button',{name:'Create library',exact:true}).click()
  await page.getByRole('heading',{name:'Student Documents',exact:true}).waitFor()
- const newState=await page.evaluate(()=>window.tokensmith.loadAppState())
+ const newState=await waitForSavedLibrary(page,'Student Documents',folder)
  assert.equal(newState.materials.find(m=>m.collectionTitle==='Student Documents').preparation.mode,'basic')
  await page.getByRole('button',{name:'All libraries',exact:true}).click()
  await page.getByRole('button',{name:'Create New Library',exact:true}).click()
@@ -129,7 +143,7 @@ try {
  await preparation.getByRole('button',{name:'Basic Chunking',exact:true}).click()
  await preparation.getByRole('button',{name:'Create library',exact:true}).click()
  await page.getByRole('heading',{name:'Single lesson',exact:true}).waitFor()
- const fileState=await page.evaluate(()=>window.tokensmith.loadAppState())
+ const fileState=await waitForSavedLibrary(page,'Single lesson',singlePdf)
  const importedPdf=fileState.materials.find(m=>m.collectionTitle==='Single lesson')
  assert.equal(importedPdf.kind,'document');assert.equal(importedPdf.path,singlePdf)
  assert.equal(importedPdf.preparation.mode,'basic');assert.equal(importedPdf.preparation.extractTopics,false)
