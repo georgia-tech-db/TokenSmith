@@ -34,6 +34,7 @@ export const errorCatalog = {
   'TS-LIB-005': { title: 'This library version is unsupported. Update TokenSmith or import a compatible backup.', actions: ['import', 'update'] },
   'TS-LIB-006': { title: 'This archive cannot be imported. Choose another TokenSmith library file.', actions: ['import', 'create'] },
   'TS-LIB-007': { title: 'Add and prepare documents before exporting this library.', actions: ['review'] },
+  'TS-LIB-008': { title: 'Complete the required library fields.', actions: ['edit'] },
   'TS-PRACTICE-001': { title: 'No supporting passages were found for this topic in the selected documents.', actions: ['topics', 'documents'] },
   'TS-PRACTICE-002': { title: 'No chapter topics are available yet. Extract topics or enter your own topic.', actions: ['extract', 'topic', 'topics', 'documents'] },
   'TS-PRACTICE-003': { title: 'This saved topic is unavailable in the current library.', actions: ['topics', 'documents'] },
@@ -101,6 +102,7 @@ const fileRules: Rule[] = [
   [/Only PDF, Markdown|No PDF, Markdown|choose a document folder, PDF/i, 'TS-FILE-001']
 ]
 const libraryRules: Rule[] = [
+  [/documents are already in this library|library with this name already exists/i, 'TS-LIB-008'],
   [/add and prepare documents before exporting/i, 'TS-LIB-007'],
   [/finish or resume book preparation|finish document indexing before preparing chapter topics/i, 'TS-PREP-006'],
   [/unsupported index version|library format is not supported/i, 'TS-LIB-005'],
@@ -126,7 +128,8 @@ export function classifyFailure(reason: unknown, context: FailureContext): AppFa
   const message = errorMessage(reason)
   const match = (rules: Rule[]) => rules.find(([pattern]) => pattern.test(message))?.[1]
   let code: AppErrorCode | undefined
-  if (/private Python runtime is missing|Python (?:engine worker script|runtime) was not found/i.test(message)) code = 'TS-APP-002'
+  if (/ENOSPC|no space left on device|disk (?:is )?full/i.test(message)) code = 'TS-APP-003'
+  else if (/private Python runtime is missing|Python (?:engine worker script|runtime) was not found/i.test(message)) code = 'TS-APP-002'
   else if (/(?:engine|worker).*(?:exited|stopped|terminated)/i.test(message)) code = 'TS-APP-001'
   else if (context === 'import' && /unsupported library data|import requires a new|archive|\.tokensmith|library (?:file|format|contains|is (?:missing|too large)|has (?:an? )?invalid)/i.test(message)) code = match(libraryRules) ?? 'TS-LIB-006'
   else if (context === 'practice' && /no (?:chapter|saved) topics (?:are )?available/i.test(message)) code = 'TS-PRACTICE-002'

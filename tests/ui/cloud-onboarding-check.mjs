@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
-import { cloudOnboardingServer, documentText } from '../helpers/cloud-onboarding-server.mjs'
+import { onboardingModelServer, documentText } from '../helpers/cloud-onboarding-server.mjs'
 import { startDesktopCoverage } from '../helpers/desktop-coverage.mjs'
 const { _electron: electron } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const require = createRequire(import.meta.url)
@@ -18,7 +18,7 @@ async function waitForState(page, ready) {
   }
   throw Error(`Timed out waiting for saved state: ${JSON.stringify(state?.materials)}`)
 }
-const provider = await cloudOnboardingServer()
+const provider = await onboardingModelServer()
 const root = await realpath(await mkdtemp(join(tmpdir(), 'tokensmith-cloud-onboarding-')))
 const output = process.env.CLOUD_ONBOARDING_OUTPUT || '/tmp/tokensmith-cloud-onboarding'
 await mkdir(output, { recursive: true })
@@ -61,7 +61,7 @@ try {
     await form.getByRole('button', { name: 'Choose folder or file' }).click()
     await form.getByRole('button', { name: 'LLM-Based Chunking' }).click()
     async function connect(role, badKey = false) {
-      await page.getByRole('button', { name: `Connect cloud ${role} model`, exact: true }).click()
+      await form.getByLabel(role === 'chat' ? 'Preparation and chat model' : 'Search model', { exact: true }).selectOption({ label: 'Connect a cloud model…' })
       const dialog = page.getByRole('dialog')
       await dialog.getByRole('button', { name: /^Custom connection/ }).click()
       await dialog.getByLabel('API address', { exact: true }).fill(provider.baseUrl)
@@ -139,14 +139,16 @@ try {
     assert.deepEqual(errors, [])
     await page.screenshot({ path: join(output, `answer-${extension}.png`) })
     console.log(`PASS: first ${extension.toUpperCase()} import, cloud AI preparation and topics, reload, source-backed first answer, no Ollama`)
-    if (extension === 'md') {
+    {
       const preparations = provider.requests.filter(r => ['chunking', 'topics'].includes(r.kind)).length
       await finishCoverage(); await application.close()
       application = await electron.launch({ executablePath: require('electron'), args: [process.cwd(), `--user-data-dir=${join(root, extension)}`] })
       page = await application.firstWindow(); page.setDefaultTimeout(20000)
       finishCoverage = await startDesktopCoverage(application, page)
       if (process.env.TOKENSMITH_DESKTOP_COVERAGE === '1') await page.reload()
-      await application.evaluate(({ ipcMain }) => {
+      await application.evaluate(({ ipcMain, dialog }) => {
+        globalThis.filePicks = 0
+        dialog.showOpenDialog = async () => { globalThis.filePicks++; return { canceled: true, filePaths: [] } }
         globalThis.localModelCalls = []
         ipcMain.removeHandler('ollama:status')
         ipcMain.handle('ollama:status', () => ({ running: false, installedApp: false, models: [] }))
@@ -163,7 +165,7 @@ try {
       await nav.getByRole('button', { name: 'Libraries', exact: true }).click()
       await page.getByRole('button', { name: 'View documents', exact: true }).click()
       await page.getByRole('button', { name: 'Details', exact: true }).first().click()
-      await page.getByRole('button', { name: 'Check chat connection', exact: true }).click()
+      await page.getByRole('button', { name: 'Reconnect chat and search', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel('Custom connection API key', { exact: true }).fill('fixture-only')
       await dialog.getByLabel('Save connection').selectOption('session')
@@ -171,11 +173,17 @@ try {
       await dialog.getByRole('radio', { name: 'study-chat', exact: true }).check()
       await dialog.getByRole('button', { name: 'Use this model' }).click()
       await dialog.waitFor({ state: 'hidden' })
-      await waitForState(page, state => state.models.every(m => m.status === 'ready'))
+      const restored = await waitForState(page, state => state.models.length === 2 && state.models.every(m => m.status === 'ready'))
+      assert.equal(restored.materials[0].indexedAt, answered.materials[0].indexedAt)
+      const previousIds = new Set(answered.conversations.flatMap(c => c.messages.map(m => m.id)))
       await nav.getByRole('button', { name: 'Chat', exact: true }).click()
       await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Why do linked leaves help B+ tree range scans?')
       await page.getByRole('button', { name: 'Send message', exact: true }).click()
-      await page.getByText(/Linked leaf pages let a range scan read consecutive keys/).first().waitFor()
+      await waitForState(page, state => {
+        const replies = state.conversations.flatMap(c => c.messages).filter(m => m.role === 'assistant')
+        return replies.some(m => !previousIds.has(m.id) && m.text.includes('Linked leaf pages') && m.sources?.some(source => source.path === path))
+      })
+      assert.equal(await application.evaluate(() => globalThis.filePicks), 0)
       assert.equal(provider.requests.filter(r => ['chunking', 'topics'].includes(r.kind)).length, preparations, 'Reconnect does not reprepare documents')
       assert.deepEqual(await application.evaluate(() => globalThis.localModelCalls), [])
       console.log('PASS: app restart, expired session credentials, reconnect shared cloud connection, answer without reimport')

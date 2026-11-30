@@ -1,3 +1,4 @@
+import { ErrorMessageLine } from './ErrorMessageLine'
 import { useRetryDelay } from './useRetryDelay'
 import { cloudSetupCodes } from '@shared/cloud-generators'
 import { useEffect, useRef, useState } from 'react'
@@ -199,7 +200,7 @@ export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose
         })}
       </div> : <form onSubmit={event => { event.preventDefault(); if (!confirmingForget) void (step === 'key' ? discover() : connect()) }}>
         {confirmingForget ? <>
-          {error && <div className="cloud-error" role="alert"><p>{error.message}</p><small>Error code: {cloudSetupCodes[error.code]}</small>
+          {error && <div className="cloud-error" role="alert"><p><ErrorMessageLine code={cloudSetupCodes[error.code]}>{error.message}</ErrorMessageLine></p>
           {['quota', 'rate_limit', 'access', 'network', 'configuration', 'model'].includes(error.code) && <button type="button" onClick={switchProvider}>Choose another provider</button>}
           {provider.isCustom && error.code === 'configuration' && <button type="button" onClick={editEndpoint}>Edit API address</button>}
           {step === 'model' && ['model', 'access'].includes(error.code) && <button type="button" onClick={() => {
@@ -251,7 +252,7 @@ export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose
           <button type="button" className="cloud-text-button" disabled={!!busy} onClick={() => { setManual(!manual); setModelName(''); setError(null) }}>{manual && models.length ? 'Choose from available models' : 'Enter a model name manually'}</button>
           <p className="cloud-billing">We’ll send a short connection test before switching models. This may use a small amount of API credit.</p>
         </>}
-        {error && <div className="cloud-error" role="alert"><p>{error.message}</p><small>Error code: {cloudSetupCodes[error.code]}</small>
+        {error && <div className="cloud-error" role="alert"><p><ErrorMessageLine code={cloudSetupCodes[error.code]}>{error.message}</ErrorMessageLine></p>
           {['quota', 'rate_limit', 'access', 'network', 'configuration', 'model'].includes(error.code) && <button type="button" onClick={switchProvider}>Choose another provider</button>}
           {provider.isCustom && error.code === 'configuration' && <button type="button" onClick={editEndpoint}>Edit API address</button>}
           {step === 'model' && ['model', 'access'].includes(error.code) && <button type="button" onClick={() => {
@@ -268,7 +269,7 @@ export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose
         </button>
         </>}
       </form>}
-      {!provider && error && <p className="cloud-error" role="alert">{error.message} <small>Error code: {cloudSetupCodes[error.code]}</small></p>}
+      {!provider && error && <p className="cloud-error" role="alert"><ErrorMessageLine code={cloudSetupCodes[error.code]}>{error.message}</ErrorMessageLine></p>}
     </div>
   </dialog>
 }

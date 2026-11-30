@@ -1,5 +1,6 @@
 @import './study-buttons.css';
 :root {
+  --library-outline: #946646;
   --bg: #f6f7f6;
   --panel: #ffffff;
   --panel-soft: #f7f8f7;
@@ -3975,8 +3976,17 @@ select:not([multiple]):not([size]) {
   .pdf-viewer-search input { flex: 1 1 140px; width: auto; }
 }
 
-.recovery-notice { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); overflow-wrap: anywhere; }
+.library-status-box, .recovery-notice, .cloud-generator-dialog .cloud-error {
+  padding: 12px 16px;
+  border: 1px solid var(--library-outline);
+  border-inline-start-width: 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--library-outline) 10%, var(--panel));
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.error-code { display: block; margin-bottom: 3px; font-size: .85em; }
 .recovery-notice p { margin: 0 0 10px; }
 .recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.recovery-notice small { opacity: .75; }
+
 .save-recovery { position: fixed; bottom: 16px; left: 96px; right: 16px; z-index: 1000; max-width: 700px; }

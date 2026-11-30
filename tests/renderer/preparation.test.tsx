@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useDocumentFolderPreparation, type PreparedFolder } from '../../src/renderer/src/DocumentFolderPreparation'
+import { PreparationModels } from '../../src/renderer/src/PreparationModels'
+import { defaultPreparation } from '../../src/shared/preparation'
 import { LibraryWorkspace } from '../../src/renderer/src/LibraryWorkspace'
 import { CollectionLibrary } from '../../src/renderer/src/CollectionLibrary'
 import type { LocalModel } from '../../src/shared/app-state'
@@ -42,7 +44,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, mode = 'Basic Ch
   await user.click(screen.getByRole('button', { name: mode }))
 }
 async function connect(user: ReturnType<typeof userEvent.setup>, role = 'chat') {
-  await user.click(screen.getByRole('button', { name: `Connect cloud ${role} model` }))
+  await user.selectOptions(screen.getByLabelText(role === 'chat' ? 'Preparation and chat model' : 'Search model'), 'action:connect-cloud')
   const dialog = within(screen.getByRole('dialog'))
   await user.click(dialog.getByRole('button', { name: /Custom connection/ }))
   await user.type(dialog.getByLabelText(/API address/), 'https://fixture.example/v1')
@@ -54,10 +56,57 @@ async function connect(user: ReturnType<typeof userEvent.setup>, role = 'chat') 
 }
 
 describe('library preparation choices', () => {
+  it('offers one shared reconnect from search when Basic Chunking has no saved chat model', async () => {
+    fixture()
+    const offlineChat: LocalModel = { ...cloud, status: 'needsRuntime' }
+    const offlineSearch: LocalModel = { ...search, status: 'needsRuntime' }
+    const props = { selectedModelId: cloud.id, embeddingId: search.id, onSettings: vi.fn(), onEmbedding: vi.fn(),
+      settings: { ...defaultPreparation(), mode: 'basic' as const, extractTopics: false }, onModelConnected: vi.fn() }
+    const view = render(<PreparationModels {...props} models={[offlineChat, offlineSearch]} />)
+    const shared = screen.getByRole('button', { name: 'Reconnect chat and search' })
+    expect(screen.queryByRole('button', { name: 'Check search connection' })).toBeNull()
+    await userEvent.setup().click(shared)
+    expect(within(await screen.findByRole('dialog')).getByLabelText('Model type')).toHaveProperty('value', 'embedder')
+    view.unmount()
+    render(<PreparationModels {...props} settings={{ ...props.settings, modelId: cloud.id }}
+      models={[offlineChat, { ...offlineSearch, connectionId: 'other-account' }]} />)
+    expect(screen.queryByRole('button', { name: 'Reconnect chat and search' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check search connection' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check chat connection' })).toBeTruthy()
+  })
+
+  for (const chatEngine of ['local', 'cloud'] as const) for (const searchEngine of ['local', 'cloud'] as const) {
+    it(`saves ${chatEngine} chat with ${searchEngine} search from a catalog containing both providers`, async () => {
+      fixture()
+      const localChat: LocalModel = { id: 'ollama:study', name: 'Study chat', role: 'generator', engine: 'ollama', status: 'ready', addedAt: '' }
+      const localSearch: LocalModel = { ...localChat, id: 'ollama:search', name: 'Study search', role: 'embedder' }
+      const confirm = vi.fn()
+      render(<Harness models={[cloud, localChat, search, localSearch]} confirm={confirm} />)
+      const user = await open()
+      await choose(user, 'LLM-Based Chunking')
+      const chatPicker = screen.getByLabelText('Preparation and chat model')
+      const searchPicker = screen.getByLabelText('Search model')
+      const chosenChat = chatEngine === 'local' ? localChat : cloud
+      const chosenSearch = searchEngine === 'local' ? localSearch : search
+      await user.selectOptions(chatPicker, chosenChat.id)
+      await user.selectOptions(searchPicker, chosenSearch.id)
+      expect(chatPicker).toHaveProperty('value', chosenChat.id)
+      expect(searchPicker).toHaveProperty('value', chosenSearch.id)
+      await user.click(screen.getByRole('button', { name: 'Create library' }))
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        path: '/course/Notes.md', embeddingModelId: chosenSearch.id,
+        preparation: expect.objectContaining({ mode: 'ai', modelId: chosenChat.id })
+      }))
+    })
+  }
+
   it('requires a source, a name and an explicit mode', async () => {
     fixture(); render(<Harness />); const user = await open()
     const confirm = screen.getByRole('button', { name: 'Create library' }) as HTMLButtonElement
     expect(confirm.disabled).toBe(true)
+    const guidance = document.getElementById(confirm.getAttribute('aria-describedby')!)!
+    expect(guidance.textContent).toContain('TS-LIB-008')
+    expect(guidance.textContent).toContain('Choose a folder or file')
     await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
     expect(confirm.disabled).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Basic Chunking' }))
@@ -130,7 +179,7 @@ describe('library preparation choices', () => {
     fixture(); const confirm = vi.fn().mockRejectedValueOnce(Error('Disk full')).mockResolvedValue(undefined)
     render(<Harness confirm={confirm} models={[cloud, search]} />); const user = await open(); await choose(user, 'LLM-Based Chunking')
     await user.click(screen.getByRole('button', { name: 'Create library' }))
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Disk full')
+    expect((await screen.findByRole('alert')).textContent).toBe('Error code: TS-APP-003 Free up disk space, then try saving again.')
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Notes')
     expect(screen.getByText('/course/Notes.md')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Create library' }))
@@ -156,7 +205,7 @@ describe('library preparation choices', () => {
   })
   it('canceling cloud setup preserves the file and preparation options', async () => {
     fixture(); render(<Harness />); const user = await open(); await choose(user, 'LLM-Based Chunking')
-    await user.click(screen.getByRole('button', { name: 'Connect cloud chat model' }))
+    await user.selectOptions(screen.getByLabelText('Preparation and chat model'), 'action:connect-cloud')
     await user.click(screen.getByRole('button', { name: 'Close cloud setup' }))
     expect(screen.getByText('/course/Notes.md')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'LLM-Based Chunking' }).getAttribute('aria-pressed')).toBe('true')
@@ -187,7 +236,7 @@ for (const [code, stage] of [['credentials', 'discover'], ['network', 'discover'
     if (stage === 'discover') bridge.discoverCloudModels.mockResolvedValueOnce(failed)
     else bridge.connectCloudGenerator.mockResolvedValueOnce(failed)
     const confirm = vi.fn(); render(<Harness confirm={confirm} />); const user = await open(); await choose(user, 'LLM-Based Chunking')
-    await user.click(screen.getByRole('button', { name: 'Connect cloud chat model' }))
+    await user.selectOptions(screen.getByLabelText('Preparation and chat model'), 'action:connect-cloud')
     const dialog = within(screen.getByRole('dialog'))
     await user.click(dialog.getByRole('button', { name: /Custom connection/ }))
     await user.type(dialog.getByLabelText('API address'), 'https://fixture.example/v1')
@@ -221,7 +270,7 @@ it('a late successful connection after closing the dialog cannot select a model'
   const bridge = fixture(); let resolve!: (value: unknown) => void
   bridge.connectCloudGenerator.mockImplementationOnce(() => new Promise(done => { resolve = done }))
   render(<Harness />); const user = await open(); await choose(user)
-  await user.click(screen.getByRole('button', { name: 'Connect cloud chat model' }))
+  await user.selectOptions(screen.getByLabelText('Preparation and chat model'), 'action:connect-cloud')
   const dialog = within(screen.getByRole('dialog'))
   await user.click(dialog.getByRole('button', { name: /Custom connection/ }))
   await user.type(dialog.getByLabelText('API address'), 'https://fixture.example/v1')

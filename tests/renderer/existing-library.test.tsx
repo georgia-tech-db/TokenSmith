@@ -53,7 +53,7 @@ it('adds a second document to the selected library without recreating or reindex
 it('duplicate selection keeps the form open and accepts a different file on retry', async () => {
   const f = fixture(); f.bridge.pickDocumentFolder.mockResolvedValueOnce({ canceled: false, path: material.path, title: 'Duplicate', kind: 'pdf' })
   render(<LibraryWorkspace {...f.props} />); const user = userEvent.setup(); const form = await add(user)
-  expect(await form.findByRole('alert')).toHaveProperty('textContent', 'These documents are already in this library.')
+  expect(await form.findByRole('alert')).toHaveProperty('textContent', 'Error code: TS-LIB-008 These documents are already in this library.')
   expect(f.props.onAddMaterials).not.toHaveBeenCalled(); expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
   await user.click(form.getByRole('button', { name: 'Choose folder or file' }))
   await user.click(form.getByRole('button', { name: 'Add documents' }))

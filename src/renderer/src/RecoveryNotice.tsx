@@ -1,3 +1,4 @@
+import { ErrorMessageLine } from './ErrorMessageLine'
 import { useRetryDelay } from './useRetryDelay'
 import { useState } from 'react'
 import { appError, errorCatalog, errorMessage, type AppFailure, type RecoveryAction } from '@shared/app-errors'
@@ -23,7 +24,7 @@ export function RecoveryNotice({ failure, children, actions, disabled = false, r
   const buttons = Object.entries(available).filter(([key, action]) => action && allowed.includes(key))
   if (!buttons.length) buttons.push(['diagnostics', available.diagnostics])
   return <div className="recovery-notice" role={role}>
-    <p>{errorMessage(appError(failure.code, failure))}</p>
+    <p><ErrorMessageLine code={failure.code}>{errorMessage(appError(failure.code, failure))}</ErrorMessageLine></p>
     {children}
     <div className="recovery-actions">{buttons.map(([key, action]) => action &&
       <button type="button" className="secondary-action" key={key} disabled={busy || disabled || (key === 'retry' && delay > 0)} onClick={async () => {
@@ -32,6 +33,5 @@ export function RecoveryNotice({ failure, children, actions, disabled = false, r
         finally { setBusy(false) }
       }}>{key === 'retry' && delay > 0 ? `Retry in ${delay}s` : action.label}</button>)}</div>
     {actionError && <p>{actionError}</p>}
-    <small>Error code: {failure.code}</small>
   </div>
 }

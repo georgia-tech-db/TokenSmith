@@ -1,6 +1,6 @@
 # Recovering from a TokenSmith error
 
-Look for the error code beneath the buttons on the screen where the problem occurred. For a background job, open **Libraries**, then **Review settings** or **Review documents** on the affected library.
+Look for the error code in the error message on the screen where the problem occurred. For a background job, open **Libraries**, then **Review settings** or **Review documents** on the affected library.
 
 | Codes | What happened | What you can do |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Look for the error code beneath the buttons on the screen where the problem occu
 | TS-PREP-006 | Preparation stopped before the chapter topics were ready | Resume preparation for that document. |
 | TS-LIB-001 through 003 | A library closed, a selection became unavailable, or the library changed | Reopen the library, adjust the selection, or reload. An existing practice session keeps its original document references. |
 | TS-LIB-004 through 006 | Damaged index, incompatible library version, or invalid archive | Import a compatible backup, get the current TokenSmith release, or create a separate library from the original documents. |
+| TS-LIB-008 | A required library field needs attention | Follow the message to select a source, enter a unique name, or choose a chunking mode. |
 | TS-LIB-007 | The library has no prepared documents to export | Open the document list, add a file or finish preparation, then export again. |
 | TS-PRACTICE-001 through 003 | Missing passages, missing topics, or a topic that changed | Choose different documents or current topics. For a library without topics, extract them or enter your own topic. |
 | TS-PRACTICE-004 | Invalid quiz file | Read the reason and choose a corrected quiz. Existing quizzes and answers stay in your history. |
