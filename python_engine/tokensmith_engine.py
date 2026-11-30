@@ -2081,6 +2081,7 @@ except ImportError:
 COMMANDS = {
     'library_export_plan': tokensmith_library_archive.plan,
     'library_export': tokensmith_library_archive.export_library,
+    'embedding_model_keys': lambda payload: {model['id']: embedding_model_key_from_spec(model) for model in payload['models']},
     'library_import': tokensmith_library_archive.import_library,
     'validate_collection': tokensmith_collections.validate,
     'create_collection': tokensmith_collections.create,

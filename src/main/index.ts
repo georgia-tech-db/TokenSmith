@@ -16,6 +16,7 @@ import {
   collections,
   exportLibraryWithPython,
   importLibraryWithPython,
+  libraryEmbeddingModels,
   cancelCollectionIndexing,
   locateCollectionFolder,
   cancelMaterialIndexingWithPython,
@@ -673,7 +674,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('library:remove-material', (_event, materialId: string, materialPath?: string) =>
     removeMaterialWithPython(materialId, materialPath)
   )
-  ipcMain.handle('ollama:status', () => getOllamaStatus())
+  ipcMain.handle('libraries:embedding-models', (_event, models: LocalModel[]) => libraryEmbeddingModels(models))
+  ipcMain.handle('ollama:status', (_event, baseUrl?: string) => getOllamaStatus(baseUrl))
   ipcMain.handle('models:context-metadata', (_event, model: LocalModel) =>
     getModelContextMetadata(model.engine === 'remote' ? modelWithRememberedRemoteApiKey(model) : model)
   )

@@ -88,6 +88,7 @@ const tokenSmithBridge: TokenSmithBridge = {
   pickLibrary: () => ipcRenderer.invoke('libraries:pick'),
   loadCollection: path => ipcRenderer.invoke('collections:load', path),
   exportLibrary: id => ipcRenderer.invoke('libraries:export', id),
+  libraryEmbeddingModels: models => ipcRenderer.invoke('libraries:embedding-models', models),
   importLibrary: () => ipcRenderer.invoke('libraries:import'),
   deleteLibrary: id => ipcRenderer.invoke('libraries:delete', id),
   unloadCollection: id => ipcRenderer.invoke('collections:unload', id),
@@ -121,8 +122,8 @@ const tokenSmithBridge: TokenSmithBridge = {
     ipcRenderer.invoke('library:remove-material', materialId, materialPath) as Promise<
       Awaited<ReturnType<TokenSmithBridge['removeMaterial']>>
     >,
-  getOllamaStatus: () =>
-    ipcRenderer.invoke('ollama:status') as Promise<Awaited<ReturnType<TokenSmithBridge['getOllamaStatus']>>>,
+  getOllamaStatus: baseUrl =>
+    ipcRenderer.invoke('ollama:status', baseUrl) as Promise<Awaited<ReturnType<TokenSmithBridge['getOllamaStatus']>>>,
   openOllamaDownloadPage: () =>
     ipcRenderer.invoke('ollama:open-download-page') as Promise<
       Awaited<ReturnType<TokenSmithBridge['openOllamaDownloadPage']>>

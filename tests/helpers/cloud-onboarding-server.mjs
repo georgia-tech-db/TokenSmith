@@ -10,6 +10,7 @@ export async function onboardingModelServer(protocol = 'openai') {
   const chatPath = local ? '/api/chat' : '/v1/chat/completions'
   const embedPath = local ? '/api/embed' : '/v1/embeddings'
   const discoveryPath = local ? '/api/tags' : '/v1/models'
+  const installedModels = new Set(['study-chat:latest', 'study-embedding:latest'])
   const requests = []
   const failures = { embeddings: 0, topics: 0, answer: 0, discovery: 0 }
   const server = createServer(async (request, response) => {
@@ -33,7 +34,8 @@ export async function onboardingModelServer(protocol = 'openai') {
       if (local && request.url === '/api/ps') return send(200, { models: [] })
       if (local && request.url === '/api/show') return send(200, { model_info: { 'llama.context_length': 8192 } })
       if (local && kind === 'embeddings') return send(200, { embeddings: [[1, 0.5, 0.2, 0.1]] })
-      if (local && kind === 'discovery') return send(200, { models: [{ name: 'study-chat:latest' }, { name: 'study-embedding:latest' }] })
+      if (local && request.url === '/api/pull') { installedModels.add(body.model); return send(200, { status: 'success' }) }
+      if (local && kind === 'discovery') return send(200, { models: [...installedModels].map(name => ({ name })) })
       if (kind === 'discovery') return send(200, { data: [{ id: 'study-chat' }, { id: 'study-embedding' }] })
       if (kind === 'embeddings') return send(200, { data: (Array.isArray(body.input) ? body.input : [body.input]).map((_, index) => ({ index, embedding: [1, 0.5, 0.2, 0.1] })) })
       if (request.url !== chatPath) return send(404, { error: { message: 'Unexpected endpoint' } })
@@ -47,6 +49,6 @@ export async function onboardingModelServer(protocol = 'openai') {
     } catch (error) { response.writeHead(500); response.end(String(error)) }
   })
   server.listen(0, '127.0.0.1'); await once(server, 'listening')
-  return { baseUrl: `http://127.0.0.1:${server.address().port}${local ? '' : '/v1'}`, requests, failures,
+  return { baseUrl: `http://127.0.0.1:${server.address().port}${local ? '' : '/v1'}`, requests, failures, installedModels,
     close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections() }) }
 }

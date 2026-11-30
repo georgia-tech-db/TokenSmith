@@ -1957,6 +1957,17 @@ export function App() {
     upsertModel(createOllamaEmbedderModel(modelName, baseUrl, modelInfo), true, null)
   }
 
+  function registerImportedSearchModel(name: string, url: string, info: OllamaModelInfo, key: string, configuredId?: string) {
+    const installed = createOllamaEmbedderModel(name, url, info)
+    updateAppState(current => {
+      const existing = current.models.find(model => model.id === configuredId)
+      // Another endpoint or a chat model can already use the same local profile ID.
+      const id = existing?.id ?? (current.models.some(model => model.id === key) ? createId('model') : key)
+      const model = { ...existing, ...installed, role: existing?.role ?? installed.role, id }
+      return { ...current, models: [model, ...current.models.filter(other => other.id !== id)] }
+    })
+  }
+
   async function latestOllamaModelInfo(modelName: string, baseUrl = defaultOllamaBaseUrl) {
     if (!window.tokensmith?.getOllamaStatus) {
       return undefined
@@ -2365,6 +2376,7 @@ export function App() {
           readSource={readSourceDocument} SourceReader={SourceDocumentReader} progress={generation.api} />}
         {hasLoadedState && activeScreen === 'library' && (
           <LibraryScreen
+            onLocalSearchInstalled={registerImportedSearchModel}
             documents={studyCatalog.documents} documentsLoading={studyCatalog.status === 'loading'} documentsError={studyCatalog.error} onReloadDocuments={studyCatalog.reload}
             collections={collectionList} onCollectionsChange={refreshCollections} onUnloadCollection={unloadCollection} onDeleteLibrary={deleteLibrary}
             models={appState.models}

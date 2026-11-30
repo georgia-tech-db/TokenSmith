@@ -32,7 +32,7 @@
     "test:eval:fast": "node --test tests/experiments/local-eval-policy.test.mjs tests/experiments/local-eval-judge.test.mjs tests/experiments/local-eval-runner.test.mjs tests/experiments/buzzdb-regression.test.mjs tests/unit/typescript/buzzdb-reasoning.test.mjs",
     "test:eval:buzzdb": "node scripts/python-dev.mjs benchmark --live --graded",
     "test:setup:ui": "node tests/ui/setup-lifecycle-check.mjs && node tests/ui/library-controls-check.mjs",
-    "test:setup:native": "node tests/ui/initial-setup-check.mjs && node tests/ui/library-archive-check.mjs && node tests/ui/cloud-onboarding-check.mjs && node tests/ui/pdf-recovery-check.mjs && node tests/ui/model-pairings-check.mjs",
+    "test:setup:native": "node tests/ui/initial-setup-check.mjs && node tests/ui/library-archive-check.mjs && node tests/ui/import-search-model-check.mjs && node tests/ui/cloud-onboarding-check.mjs && node tests/ui/pdf-recovery-check.mjs && node tests/ui/model-pairings-check.mjs",
     "test:coverage:desktop": "node scripts/desktop-coverage.mjs",
     "test:setup": "npm run build && npm run test:setup:ui && npm run test:setup:native",
     "test:unit:renderer": "vitest run",

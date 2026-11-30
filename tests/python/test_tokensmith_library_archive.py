@@ -14,13 +14,16 @@ from python_engine import tokensmith_preparation_job as preparation
 
 
 class LibraryArchiveTests(unittest.TestCase):
-    def fixture(self, root):
+    def fixture(self, root, model=None):
         library = root / 'library'
         sources = root / 'originals'
         sources.mkdir()
         (sources / 'notes.md').write_text('# Buffer pools\n\nBuffer pools keep database pages in memory. ' * 12)
         payload = {'userDataPath': str(library), 'path': str(sources), 'preparation': {'mode': 'basic'}}
-        with patch.object(engine, 'resolve_embedding_provider_from_spec', return_value=('fixture', lambda _: [1., 0.], None)):
+        if model:
+            payload['model'] = model
+        key = engine.embedding_model_key_from_spec(model) if model else 'fixture'
+        with patch.object(engine, 'resolve_embedding_provider_from_spec', return_value=(key, lambda _: [1., 0.5, 0.2, 0.1], None)):
             material = engine.index_material(payload)['material']
         old = str(uuid.uuid4())
         manifest = {'format': 'tokensmith-collection', 'version': 1, 'id': old, 'name': 'Study library', 'indexRevision': 'r1', 'sourceBasePath': str(library)}
@@ -30,8 +33,8 @@ class LibraryArchiveTests(unittest.TestCase):
         (library / 'private-settings.json').write_text('{"apiKey":"DO-NOT-EXPORT"}')
         return library, sources, material, old
 
-    def export(self, root):
-        library, sources, material, old = self.fixture(root)
+    def export(self, root, model=None):
+        library, sources, material, old = self.fixture(root, model)
         output = root / 'abc.tokensmith'
         plan = archive.plan({'userDataPath': str(library)})
         archive.export_library({'userDataPath': str(library), 'destination': str(output), 'sources': {d['path']: d['path'] for d in plan['documents']}})
@@ -67,6 +70,33 @@ class LibraryArchiveTests(unittest.TestCase):
             second = root / 'second'; second.mkdir()
             archive.import_library({'archive': str(output), 'userDataPath': str(second), 'collectionId': str(uuid.uuid4())})
             self.assertNotEqual(json.loads((second / 'collection.json').read_text())['id'], new)
+
+    def test_import_keeps_the_search_identity_when_the_student_has_a_different_profile(self):
+        specs = [
+            {'engine': 'ollama', 'ollamaModelName': 'course-search', 'ollamaBaseUrl': 'http://localhost:11434'},
+            {'engine': 'remote', 'providerId': 'custom', 'remoteModelName': 'course-search',
+             'baseUrl': 'https://example.test/v1', 'apiKey': 'exporter-test-credential'},
+        ]
+        for spec in specs:
+            with self.subTest(engine=spec['engine']), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                author = dict(spec, id='author-profile', name='Course search', role='embedder')
+                *_, archive_path = self.export(root, author)
+                with zipfile.ZipFile(archive_path) as packed:
+                    for entry in packed.namelist():
+                        self.assertNotIn(b'exporter-test-credential', packed.read(entry))
+                target = root / 'student'
+                target.mkdir()
+                archive.import_library({'archive': str(archive_path), 'userDataPath': str(target), 'collectionId': str(uuid.uuid4())})
+                self.assertTrue(json.loads((target / 'collection.json').read_text())['imported'])
+                imported, = store.list_materials(str(target))
+                self.assertEqual(imported['embeddingModelName'], 'Course search')
+                student = dict(author, id='student-profile', name='My search model')
+                endpoint = 'baseUrl' if spec['engine'] == 'remote' else 'ollamaBaseUrl'
+                other = dict(student, id='other-profile', **{endpoint: 'https://other.example.test'})
+                identities = engine.COMMANDS['embedding_model_keys']({'models': [student, other]})
+                self.assertEqual(identities['student-profile'], imported['embeddingModel'])
+                self.assertNotEqual(identities['other-profile'], imported['embeddingModel'])
 
     def test_export_preserves_incomplete_topic_checkpoint(self):
         with tempfile.TemporaryDirectory() as tmp:

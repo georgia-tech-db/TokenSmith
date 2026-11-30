@@ -178,6 +178,7 @@ def import_library(payload):
                     conn.execute('UPDATE folders SET path=? WHERE id=?', (str(Path(doc[0]).parent), row['id']))
             conn.execute('DELETE FROM pdf_page_thumbnails')
         manifest.pop('sourceMappings', None)
+        manifest['imported'] = True
         manifest['id'] = new_id
         manifest['sourceBasePath'] = str(root)
         (root / 'collection.json').write_text(json.dumps(manifest))

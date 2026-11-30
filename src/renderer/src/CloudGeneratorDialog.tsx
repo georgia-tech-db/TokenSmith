@@ -38,7 +38,8 @@ function secureStorageSteps(platform: string): string[] {
   ]
 }
 
-export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose = 'chat', localSearch, configuredModels, onClose, onConnected, onForgotten }: {
+export function CloudGeneratorDialog({ model, requiredSearchModelName, initialRole = 'generator', purpose = 'chat', localSearch, configuredModels, onClose, onConnected, onForgotten }: {
+  requiredSearchModelName?: string
   initialRole?: 'generator' | 'embedder'; purpose?: 'chat' | 'preparation'
   model?: LocalModel; localSearch: boolean; configuredModels: LocalModel[]; onClose: () => void; onConnected: (model: LocalModel) => void; onForgotten: (connectionIds: string[]) => void
 }) {
@@ -52,7 +53,8 @@ export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose
   const [step, setStep] = useState<'key' | 'model'>('key')
   const [models, setModels] = useState<string[]>([])
   const [modelName, setModelName] = useState(model?.remoteModelName || '')
-  const [role, setRole] = useState<'generator' | 'embedder'>(model ? model.role === 'embedder' ? 'embedder' : 'generator' : initialRole)
+  const setupRole = model && model.role !== 'both' ? (model.role === 'embedder' ? 'embedder' : 'generator') : initialRole
+  const [role, setRole] = useState<'generator' | 'embedder'>(setupRole)
   const [search, setSearch] = useState('')
   const [manual, setManual] = useState(false)
   const [confirmingForget, setConfirmingForget] = useState(false)
@@ -105,7 +107,7 @@ export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose
   }
   function chooseProvider(next: RemoteProviderCatalogItem) {
     cancelRequest(); setProvider(next); setStep('key'); setApiKey(''); setShowKey(false); setError(null)
-    setModels([]); setModelName(''); setManual(false); setConfirmingForget(false); setSearch(''); setRole(model ? model.role === 'embedder' ? 'embedder' : 'generator' : initialRole); setBaseUrl(next.baseUrl || '')
+    setModels([]); setModelName(''); setManual(false); setConfirmingForget(false); setSearch(''); setRole(setupRole); setBaseUrl(next.baseUrl || '')
     const providerConnections = status?.connections.filter(c => c.providerId === next.id) ?? []
     const saved = next.isCustom ? undefined : providerConnections.find(c => c.connected) ?? providerConnections[0]
     setConnection(saved); setRemember(Boolean(status?.secureStorageAvailable) && (saved?.remembered ?? true))
@@ -187,7 +189,8 @@ export function CloudGeneratorDialog({ model, initialRole = 'generator', purpose
     </header>
     <div className="cloud-dialog-body">
       <h2 id="cloud-dialog-title">{confirmingForget ? `Forget ${name} API key?` : !provider ? 'Cloud Model Provider' : step === 'key' ? `Connect ${name}` : `Choose your ${role === 'embedder' ? 'embedding' : 'chat'} model`}</h2>
-      {(provider || confirmingForget) && <p className="cloud-intro">{confirmingForget
+      {requiredSearchModelName && !confirmingForget && <p className="cloud-intro">Connect <strong>{requiredSearchModelName}</strong> with its original provider and API address.</p>}
+      {(!requiredSearchModelName && provider || confirmingForget) && <p className="cloud-intro">{confirmingForget
         ? `The saved key will be removed from this device.${modelsUsingCredential === 0 ? '' : modelsUsingCredential === 1 ? ' This model will need the key again before use.' : ` All ${modelsUsingCredential} connected models will need the key again before use.`}`
         : !provider ? '' : step === 'key' ? 'Use your own API key to connect your account.' : `Choose a ${role === 'embedder' ? 'model for PDF search' : 'model for chat'} available through your ${name} account.`}</p>}
       {!provider ? <div className="cloud-provider-list">

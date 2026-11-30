@@ -1,3 +1,4 @@
+import { ImportedSearchModels, type RegisterImportedOllamaModel } from './ImportedSearchModels'
 import { CloudGeneratorDialog } from './CloudGeneratorDialog'
 import { appError, classifyFailure, legacyPreparationFailure, type AppFailure } from '@shared/app-errors'
 import { RecoveryNotice } from './RecoveryNotice'
@@ -20,6 +21,7 @@ import type { StudyDocument } from '@shared/study-scope'
 import { addLibraryDocuments, libraryError, pickDocumentFolder } from './library-documents'
 
 interface Props extends LibraryModelOptions {
+  onLocalSearchInstalled?: RegisterImportedOllamaModel
   collection?: Collection
   onLibraryRefresh?: () => Promise<void>
   createRequest: number
@@ -55,6 +57,7 @@ export function LibraryWorkspace(props: Props) {
   const [adding, setAdding] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = materials.find(m => m.id === selectedId)
+  const [replacingModel, setReplacingModel] = useState<{ key?: string }>()
   const [modeChosen, setModeChosen] = useState(false)
   const [preparation, setPreparation] = useState<PreparationSettings>(defaultPreparation)
   const [embedderId, setEmbedderId] = useState(props.selectedEmbeddingModelId)
@@ -89,6 +92,7 @@ export function LibraryWorkspace(props: Props) {
   }, [selected?.id, selected?.path, selected?.indexedAt, selected?.status, selected?.indexing?.processedFiles, documentPath, reportRequest])
 
   function inspect(item: CourseMaterial, path = '') {
+    setReplacingModel(undefined)
     setFailedAction(undefined); setSelectedId(item.id); setError(''); setReport(null); setDocumentPath(path); setChunkPage(0)
     setModeChosen(Boolean(item.preparation)); setPreparation(item.preparation || defaultPreparation()); setEmbedderId(item.embeddingModelId || props.selectedEmbeddingModelId)
   }
@@ -207,6 +211,7 @@ export function LibraryWorkspace(props: Props) {
       {!selected?.preparation && <button className="primary-action" disabled={!modeChosen || selected?.status === 'indexing'} onClick={() => start()}>Start preparation</button>}
       <p className="library-hint">OCR applies to PDFs only. Markdown and text are read directly.</p>
       <PreparationModels {...props} settings={preparation} onSettings={setPreparation} embeddingId={embedderId} onEmbedding={setEmbedderId} />
+      {replacingModel && replacingModel.key === selected?.embeddingModel && <button className="primary-action" disabled={!embedder || !modeChosen || selected?.status === 'indexing'} onClick={() => start()}>Reindex with selected model</button>}
       <details className="library-preparation-settings">
         <summary><Settings2 size={15} /> Model and preparation settings</summary>
         {preparationNeedsModel(preparation) && <>
@@ -227,6 +232,10 @@ export function LibraryWorkspace(props: Props) {
       <h1>{selected ? (document?.title || (documentPath ? leaf(documentPath) : selected.title)) : 'Documents'}</h1>
       {!selected && <p>{props.documentsLoading ? 'Loading documents…' : `${documents.length + pending.length} document${documents.length + pending.length === 1 ? '' : 's'}`}</p>}
     </div>{!selected && <button className="primary-action" disabled={adding} onClick={() => void addDocuments()}><Plus size={16} />Add documents</button>}</header>
+    {props.collection?.imported && <ImportedSearchModels {...props} onReindex={item => {
+      inspect(item); setReplacingModel({ key: item.embeddingModel }); setEmbedderId('')
+      requestAnimationFrame(() => controls.current?.querySelector<HTMLSelectElement>('select[id$="-embedder"]')?.focus())
+    }} />}
     {folderPreparation.panel}
     {reconnecting && <CloudGeneratorDialog model={reconnecting} purpose="preparation" configuredModels={models} localSearch={embedder?.engine === 'ollama'} onForgotten={ids => props.onConnectionsForgotten?.(ids)}
       onClose={() => setReconnecting(undefined)} onConnected={model => {

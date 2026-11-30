@@ -1,3 +1,5 @@
+import { getOllamaStatus } from '../engine/ollama-service'
+import { defaultOllamaBaseUrl, installedEmbeddingModel } from '../../shared/ollama'
 import { appError } from '../../shared/app-errors'
 import { readCurrentCollection } from '../collections/collection-read'
 import { observeModelLoading } from '../engine/model-loading'
@@ -24,6 +26,7 @@ interface PythonRequest {
   id: string
   command:
     | 'health'
+    | 'embedding_model_keys'
     | 'library_export_plan'
     | 'library_export'
     | 'library_import'
@@ -879,6 +882,25 @@ export async function exportLibraryWithPython(id: string, destination: string): 
       collections().sourcePath(collection, document.path, document.materialId)]))
     await requestPython('library_export', { userDataPath: collection.path, destination, sources }, 600_000)
   })
+}
+
+export async function libraryEmbeddingModels(configured: LocalModel[]) {
+  const models = resolveEmbeddingModels(configured)
+  if (!models.length) return []
+  const specs = models.map(({ id, engine, role, providerId, baseUrl, remoteModelName, ollamaBaseUrl, ollamaModelName }) =>
+    ({ id, engine, role, providerId, baseUrl, remoteModelName, ollamaBaseUrl, ollamaModelName }))
+  const endpoints = new Map<string, ReturnType<typeof getOllamaStatus>>()
+  const keys = await requestPython<Record<string, string>>('embedding_model_keys', { models: specs })
+  return Promise.all(models.map(async model => {
+    let available = Boolean(model.apiKey)
+    if (model.engine === 'ollama') {
+      const url = model.ollamaBaseUrl || model.baseUrl || defaultOllamaBaseUrl
+      if (!endpoints.has(url)) endpoints.set(url, getOllamaStatus(url))
+      const status = await endpoints.get(url)!
+      available = Boolean(installedEmbeddingModel(status.models, model.ollamaModelName || ''))
+    }
+    return { id: model.id, key: keys[model.id], available: available && model.status === 'ready' }
+  }))
 }
 
 export async function importLibraryWithPython(archive: string, path: string, collectionId: string): Promise<void> {
