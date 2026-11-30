@@ -3,6 +3,7 @@ import type { ChatSource } from '@shared/app-state'
 import type { AnswerSourceDocument } from '../answer-source-preview'
 import type { SourceNavigationProps } from '../SourceNavigation'
 import { sourceNavigationList } from '../source-navigation'
+import { errorMessage, classifyFailure, type AppFailure } from '@shared/app-errors'
 
 export interface SourceReaderState {
   document: AnswerSourceDocument
@@ -18,6 +19,8 @@ export function useSourceReader(load: (source: ChatSource) => Promise<AnswerSour
   const [state, setState] = useState<SourceReaderState | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [failure, setFailure] = useState<AppFailure>()
+  const [failedSource, setFailedSource] = useState<{ source: ChatSource; candidates: ChatSource[] }>()
   const sequence = useRef(0)
   useEffect(() => () => { sequence.current++ }, [])
   const close = useCallback(() => {
@@ -25,6 +28,7 @@ export function useSourceReader(load: (source: ChatSource) => Promise<AnswerSour
     setState(null)
     setLoading(false)
     setError('')
+    setFailure(undefined); setFailedSource(undefined)
   }, [])
   const open = useCallback(async (source: ChatSource, candidates: ChatSource[]) => {
     const navigation = sourceNavigationList(source, candidates)
@@ -32,12 +36,15 @@ export function useSourceReader(load: (source: ChatSource) => Promise<AnswerSour
     const current = ++sequence.current
     setLoading(true)
     setError('')
+    setFailure(undefined); setFailedSource(undefined)
     try {
       const document = await load(source)
       if (sequence.current !== current) return
       setState({ document, ...navigation })
     } catch (reason) {
-      if (sequence.current === current) setError(reason instanceof Error ? reason.message : 'Could not open this source.')
+      if (sequence.current === current) {
+        setError(errorMessage(reason)); setFailure(classifyFailure(reason, 'file')); setFailedSource({ source, candidates })
+      }
     } finally {
       if (sequence.current === current) setLoading(false)
     }
@@ -51,5 +58,5 @@ export function useSourceReader(load: (source: ChatSource) => Promise<AnswerSour
     index: state.index, count: state.sources.length, loading, error,
     onPrevious: () => move(-1), onNext: () => move(1)
   } : undefined
-  return { state, open, close, navigation, error, loading }
+  return { state, open, close, navigation, error, loading, failure, failedSource }
 }

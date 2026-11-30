@@ -1,24 +1,29 @@
+import { CloudGeneratorDialog } from './CloudGeneratorDialog'
+import { appError, classifyFailure, legacyPreparationFailure, type AppFailure } from '@shared/app-errors'
+import { RecoveryNotice } from './RecoveryNotice'
 import { preparationProgress } from '@shared/preparation-progress'
 import { PreparationProgressText } from './PreparationProgressText'
 import { useDocumentFolderPreparation } from './DocumentFolderPreparation'
 import type { Collection } from '@shared/collections'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { PreparationModels, type LibraryModelOptions } from './PreparationModels'
 import { ArrowLeft, FileText, Pause, Play, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import type { ChatSource, CourseMaterial, LocalModel } from '../../shared/app-state'
-import { preparationNeedsModel, isGemmaModel, preparationGenerator, defaultPreparation, type IndexMaterialOptions, type PreparationReport, type PreparationSettings } from '../../shared/preparation'
+import { preparationNeedsModel, preparationGenerator, defaultPreparation, type IndexMaterialOptions, type PreparationReport, type PreparationSettings } from '../../shared/preparation'
 import { collectionDocumentSources } from './source-navigation'
 import './library-workspace.css'
 import type { StudyDocument } from '@shared/study-scope'
 import { addLibraryDocuments, libraryError, pickDocumentFolder } from './library-documents'
 
-interface Props {
+interface Props extends LibraryModelOptions {
   collection?: Collection
   onLibraryRefresh?: () => Promise<void>
   createRequest: number
+  inspectMaterialId?: string
   materials: CourseMaterial[]
   documents?: StudyDocument[]
   documentsLoading?: boolean
@@ -42,9 +47,11 @@ const label = (item: CourseMaterial) => item.status === 'ready' ? 'Ready for cha
 
 export function LibraryWorkspace(props: Props) {
   const { materials, models } = props
-  const generators = models.filter(m => m.role !== 'embedder' && m.status === 'ready')
   const embedders = models.filter(m => (m.role === 'embedder' || m.role === 'both') && m.status === 'ready')
-  const folderPreparation = useDocumentFolderPreparation()
+  const folderPreparation = useDocumentFolderPreparation(props)
+  const latestProps = useRef(props)
+  latestProps.current = props
+  const [reconnecting, setReconnecting] = useState<LocalModel>()
   const [adding, setAdding] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = materials.find(m => m.id === selectedId)
@@ -52,6 +59,8 @@ export function LibraryWorkspace(props: Props) {
   const [preparation, setPreparation] = useState<PreparationSettings>(defaultPreparation)
   const [embedderId, setEmbedderId] = useState(props.selectedEmbeddingModelId)
   const [error, setError] = useState('')
+  const [reportRequest, reloadReport] = useState(0)
+  const [failedAction, setFailedAction] = useState<'add' | 'report' | 'extract' | 'settings'>()
   const [report, setReport] = useState<PreparationReport | null>(null)
   const [documentPath, setDocumentPath] = useState('')
   const [chunkPage, setChunkPage] = useState(0)
@@ -65,25 +74,32 @@ export function LibraryWorkspace(props: Props) {
   const pending = materials.filter(item => !documents.some(d => d.materialId === item.id))
 
   useEffect(() => {
+    const item = materials.find(material => material.id === props.inspectMaterialId)
+    if (item) inspect(item)
+  }, [props.inspectMaterialId])
+
+  useEffect(() => {
     if (!selected?.path || !window.tokensmith) return
     let cancelled = false
     setReportLoading(true)
     window.tokensmith!.preparationReport(selected.path, documentPath, selected.id).then(value => {
       if (!cancelled) { setReport(value); if (!documentPath && value.documents.length === 1) setDocumentPath(value.documents[0].path) }
-    }).catch(err => { if (!cancelled) setError(libraryError(err)) }).finally(() => { if (!cancelled) setReportLoading(false) })
+    }).catch(err => { if (!cancelled) { setFailedAction('report'); setError(err instanceof Error ? err.message : String(err)) } }).finally(() => { if (!cancelled) setReportLoading(false) })
     return () => { cancelled = true }
-  }, [selected?.id, selected?.path, selected?.indexedAt, selected?.status, selected?.indexing?.processedFiles, documentPath])
+  }, [selected?.id, selected?.path, selected?.indexedAt, selected?.status, selected?.indexing?.processedFiles, documentPath, reportRequest])
 
   function inspect(item: CourseMaterial, path = '') {
-    setSelectedId(item.id); setError(''); setReport(null); setDocumentPath(path); setChunkPage(0)
+    setFailedAction(undefined); setSelectedId(item.id); setError(''); setReport(null); setDocumentPath(path); setChunkPage(0)
     setModeChosen(Boolean(item.preparation)); setPreparation(item.preparation || defaultPreparation()); setEmbedderId(item.embeddingModelId || props.selectedEmbeddingModelId)
   }
   async function addDocuments() {
-    setAdding(true); setError('')
+    setAdding(true); setFailedAction(undefined); setError('')
     try {
-      const folders = await pickDocumentFolder(folderPreparation.pick)
-      if (folders.length) addLibraryDocuments(folders, props)
-    } catch (reason) { setError(libraryError(reason)) }
+      await folderPreparation.pick(false, [], async picked => {
+        const folders = await pickDocumentFolder(async () => picked)
+        if (folders.length) addLibraryDocuments(folders, latestProps.current)
+      })
+    } catch (reason) { setFailedAction('add'); setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setAdding(false) }
   }
   function openDocument(document: StudyDocument) {
@@ -96,12 +112,13 @@ export function LibraryWorkspace(props: Props) {
     setDocumentPath(value); setChunkPage(0)
     setDocumentOverride(preparation.documentInstructions[value] || '')
   }
-  function start(next: PreparationSettings = preparation) {
-    if (!modeChosen) { setError('Choose a chunking mode before starting preparation.'); return }
-    const sourcePath = selected?.path
+  function start(next: PreparationSettings = preparation, recoveredPath?: string, hasMode = modeChosen) {
+    setFailedAction(undefined)
+    if (!hasMode) { setError('Choose a chunking mode before starting preparation.'); return }
+    const sourcePath = recoveredPath || selected?.path
     if (!sourcePath) { setError('Select a document first.'); return }
-    if (!embedder) { setError('Reconnect your search model in Models, or choose an available embedding model in Settings below.'); return }
-    if (preparationNeedsModel(next) && !generator) { setError('Choose an available preparation model, or start it in Models.'); return }
+    if (!embedder) { setFailedAction('settings'); setError(appError('TS-MODEL-002', { operation: 'embedding', modelId: embedderId }).message); return }
+    if (preparationNeedsModel(next) && !generator) { setFailedAction('settings'); setError(appError('TS-MODEL-002', { operation: 'preparation', modelId }).message); return }
     const preparationModel = preparationNeedsModel(next) ? generator : undefined
     const configuration = { ...next, modelId: preparationModel?.id, modelName: preparationModel?.name }
     if (!selected) return
@@ -110,17 +127,59 @@ export function LibraryWorkspace(props: Props) {
   }
   function resumeSelected() {
     if (!selected) return
+    if (!selected.preparation && !modeChosen) { controls.current?.querySelector<HTMLButtonElement>('[aria-labelledby="preparation-method-label"] button')?.focus(); return }
     // Apply the visible choices when resuming, rather than silently restoring saved settings.
-    if (JSON.stringify({ ...defaultPreparation(), ...preparation }) !== JSON.stringify({ ...defaultPreparation(), ...selected.preparation })) start()
+    if (embedderId !== (selected.embeddingModelId || props.selectedEmbeddingModelId) || JSON.stringify({ ...defaultPreparation(), ...preparation }) !== JSON.stringify({ ...defaultPreparation(), ...selected.preparation })) start()
     else props.onResumeMaterialIndexing(selected.id)
   }
-  function preparationError(message: string, path = selected?.path) {
-    if (/\.pdf$/i.test(path || '') && (!selected?.preparation?.ocr || selected.preparation.ocr === 'none') && message === 'No readable study text was found.')
-      return 'No readable text was found in this PDF. Set OCR to Yes, choose Rapid OCR or Gemma OCR, then resume preparation.'
-    return libraryError(message)
+  const selectedFailure = selected?.error ? (/documents need attention/i.test(selected.error) ? { code: 'TS-PREP-005' as const }
+    : selected.error === 'No readable study text was found.' && /\.pdf$/i.test(selected.path || '') && (!selected.preparation?.ocr || selected.preparation.ocr === 'none')
+      ? { code: 'TS-FILE-006' as const } : legacyPreparationFailure(selected.error)) : undefined
+  const failedDocument = report?.documents.find(d => d.status === 'needsReview' || d.error)
+  const controls = useRef<HTMLDivElement>(null)
+  const readerHeading = useRef<HTMLHeadingElement>(null)
+  async function enableOcr() {
+    const next = { ...preparation, ocr: 'rapid' as const }
+    setPreparation(next)
+    start(next)
+  }
+  async function locateInput() {
+    if (!selected || !window.tokensmith) return
+    const picked = await (selected.kind === 'folder' ? window.tokensmith.pickMaterialFolder() : window.tokensmith.pickDocumentFolder())
+    if (picked.canceled || !picked.path) return
+    if (selected.kind !== 'folder' && picked.kind === 'folder') throw new Error('Choose a replacement document file.')
+    start(preparation, picked.path)
+  }
+  function preparationNotice(failure: AppFailure, path?: string) {
+    if (!selected) return null
+    const searchFailure = failure.operation === 'embedding' || failure.code === 'TS-PREP-003' || failure.code === 'TS-PREP-004'
+    const model = models.find(m => m.id === failure.modelId) ?? (searchFailure ? models.find(m => m.id === embedderId) : generator)
+    const focusModel = () => controls.current?.querySelector<HTMLSelectElement>(`select[id$="-${searchFailure ? 'embedder' : 'generator'}"]`)?.focus()
+    const isFileInFolder = selected.kind === 'folder' && path && path !== selected.path
+    return <RecoveryNotice failure={failure} disabled={selected.status === 'indexing'} actions={{
+      ocr: !/\.(?:md|markdown|txt)$/i.test(path || selected.path || '') ? { label: 'Use Rapid OCR and resume', run: enableOcr } : undefined,
+      locate: isFileInFolder ? { label: 'Retry with corrected file in folder', run: resumeSelected } : { label: selected.kind === 'folder' ? 'Choose original folder and resume' :
+        failure.code === 'TS-FILE-002' ? 'Locate file or folder and resume' : 'Choose replacement file', run: locateInput },
+      retry: failedAction === 'extract' && error && props.onExtractTopics ? { label: 'Retry topic extraction', run: async () => { await props.onExtractTopics!(selected.id, modelId); setError('') } } : { label: 'Resume preparation', run: resumeSelected },
+      basic: { label: 'Use Basic Chunking and resume', run: () => {
+        const next = { ...preparation, mode: 'basic' as const, extractTopics: false }
+        setModeChosen(true); setPreparation(next); start(next, undefined, true)
+      } },
+      'choose-model': { label: searchFailure ? 'Choose search model' : 'Choose preparation model', run: focusModel },
+      rebuild: { label: 'Prepare search index again', run: () => start() },
+      review: failedDocument ? { label: 'Review failed document', run: () => { chooseDocument(failedDocument.path); requestAnimationFrame(() => readerHeading.current?.focus()) } } : undefined,
+      connect: { label: model?.engine === 'ollama' ? 'Open Ollama' : model?.engine === 'remote' ? 'Reconnect cloud model' : 'Choose available model', run: async () => {
+        if (model?.engine === 'ollama') { const result = await window.tokensmith?.openOllamaApp(); if (!result?.opened) throw new Error(result?.message || 'Open Ollama, then retry preparation.') }
+        else if (model?.engine === 'remote') setReconnecting(model)
+        else focusModel()
+      } }
+    }}>
+      {isFileInFolder && <p>Replace {leaf(path)} in the original folder, then retry the folder.</p>}
+      {failure.code === 'TS-PREP-005' && selected.status === 'needsReview' && <p>The previous index is still available.</p>}
+    </RecoveryNotice>
   }
   function settings() {
-    return <div className="library-preparation">
+    return <div className="library-preparation" ref={controls}>
       <div className="library-preparation-choice">
         <span id="ocr-label">OCR</span>
         <div className="library-preparation-modes" role="group" aria-labelledby="ocr-label">
@@ -147,23 +206,16 @@ export function LibraryWorkspace(props: Props) {
       </div>
       {!selected?.preparation && <button className="primary-action" disabled={!modeChosen || selected?.status === 'indexing'} onClick={() => start()}>Start preparation</button>}
       <p className="library-hint">OCR applies to PDFs only. Markdown and text are read directly.</p>
+      <PreparationModels {...props} settings={preparation} onSettings={setPreparation} embeddingId={embedderId} onEmbedding={setEmbedderId} />
       <details className="library-preparation-settings">
         <summary><Settings2 size={15} /> Model and preparation settings</summary>
         {preparationNeedsModel(preparation) && <>
-          <label>Preparation model<select value={modelId} onChange={e => setPreparation({ ...preparation, modelId: e.target.value })}>
-            {!generator && <option value={modelId}>Choose an available model</option>}
-            {generators.filter(m => preparation.ocr !== 'gemma' || isGemmaModel(m)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select></label>
           <p className="library-hint">Gemma OCR uses the selected Gemma model to read PDF page images. LLM-Based Chunking groups extracted text without rewriting it.</p>
           <p className="library-hint">{generator?.engine === 'remote' ? 'PDF page images or document text will be processed by the selected cloud provider.' : 'Processing uses your local model.'}</p>
           <label>Additional instructions <span className="library-hint">Optional</span><textarea rows={4} value={preparation.instructions}
             placeholder="Describe what should stay together, where to split, or what context to retain…"
             onChange={e => setPreparation({ ...preparation, instructions: e.target.value })} /></label>
         </>}
-        <label>Search model<select value={embedder?.id || ''} onChange={e => setEmbedderId(e.target.value)}>
-          {!embedder && <option value="">Choose an embedding model</option>}
-          {embedders.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select></label>
         {selected && <button className="primary-action" disabled={!modeChosen || selected.status === 'indexing'} onClick={() => start()}>Save and prepare</button>}
       </details>
     </div>
@@ -176,26 +228,37 @@ export function LibraryWorkspace(props: Props) {
       {!selected && <p>{props.documentsLoading ? 'Loading documents…' : `${documents.length + pending.length} document${documents.length + pending.length === 1 ? '' : 's'}`}</p>}
     </div>{!selected && <button className="primary-action" disabled={adding} onClick={() => void addDocuments()}><Plus size={16} />Add documents</button>}</header>
     {folderPreparation.panel}
-    {error && <p className="inline-error" role="alert">{error}</p>}
+    {reconnecting && <CloudGeneratorDialog model={reconnecting} purpose="preparation" configuredModels={models} localSearch={embedder?.engine === 'ollama'} onForgotten={ids => props.onConnectionsForgotten?.(ids)}
+      onClose={() => setReconnecting(undefined)} onConnected={model => {
+        props.onModelConnected?.(model)
+        if (model.role === 'embedder') setEmbedderId(model.id)
+        else setPreparation(current => ({ ...current, modelId: model.id, modelName: model.name }))
+        setReconnecting(undefined)
+      }} />}
+
+    {error && (failedAction === 'add' ? <RecoveryNotice failure={classifyFailure(error, 'file')} actions={{
+      locate: { label: 'Choose accessible file or folder', run: addDocuments }, retry: { label: 'Choose documents again', run: addDocuments }
+    }} /> : failedAction === 'extract' || failedAction === 'settings' ? preparationNotice(classifyFailure(error, 'preparation'), selected?.path) :
+      <div className="inline-error" role="alert"><p>{libraryError(error)}</p>{failedAction === 'report' &&
+        <button type="button" onClick={() => { setError(''); reloadReport(value => value + 1) }}>Reload document details</button>}</div>)}
     {props.documentsError && <p className="inline-error" role="alert">{props.documentsError} <button onClick={props.onReloadDocuments}>Retry</button></p>}
     {selected ? <>
       {settings()}
       <div className="library-preparation-actions">
       {props.onExtractTopics && (selected.chunkCount ?? 0) > 0 && <button className="secondary-action" disabled={selected.status === 'indexing'}
-        onClick={() => { setError(''); void props.onExtractTopics!(selected.id, modelId).catch(reason => setError(libraryError(reason))) }}>Extract topics</button>}
+        onClick={() => { setFailedAction('extract'); setError(''); void props.onExtractTopics!(selected.id, modelId).catch(reason => setError(reason instanceof Error ? reason.message : String(reason))) }}>Extract topics</button>}
 
       {selected.status === 'indexing' ? <button className="secondary-action" onClick={() => props.onPauseMaterialIndexing(selected.id)}><Pause size={16} />Pause</button> : selected.status === 'paused' && selected.preparation && <button className="secondary-action" onClick={resumeSelected}><Play size={16} />Resume</button>}
       </div>
       {selected.indexing && <section className="library-preparation-status" aria-label="Preparation progress">
         <p role="status">{selected.indexing.message}</p>
         <progress max={100} value={preparationProgress(selected.indexing).percent} aria-label={`${preparationProgress(selected.indexing).label} progress`} />
-        <strong><PreparationProgressText status={selected.indexing} /></strong>
+        <strong>{selected.status === 'paused' && 'Paused · '}<PreparationProgressText status={selected.indexing} active={selected.status === 'indexing'} /></strong>
       </section>}
-      {selected.error && <div role="alert"><p className="inline-error">{preparationError(selected.error)}</p>
-        {selected.status !== 'indexing' && selected.status !== 'paused' && <button className="secondary-action"
-          onClick={() => selected.preparation ? resumeSelected() : globalThis.document.getElementById('preparation-method-label')?.scrollIntoView({ block: 'center' })}>
-          {selected.preparation ? 'Resume preparation' : 'Choose preparation settings'}</button>}
-      </div>}
+      {selectedFailure && selected.status !== 'indexing' && (embedderId !== (selected.embeddingModelId || props.selectedEmbeddingModelId) ||
+        preparation.modelId !== selected.preparation?.modelId) && <button type="button" className="primary-action" onClick={() => start()}>Resume with selected models</button>}
+      {selectedFailure ? preparationNotice(selectedFailure, selected.path) :
+        failedDocument && preparationNotice({ code: 'TS-PREP-005' })}
       <div className="library-document-workspace">
         <aside aria-label="Documents"><h2>Documents</h2>
           {report?.documents.map(d => <button key={d.path} className={d.path === documentPath ? 'selected' : ''} onClick={() => chooseDocument(d.path)}>
@@ -205,8 +268,8 @@ export function LibraryWorkspace(props: Props) {
         </aside>
         <section className="library-document-reader" aria-label="Prepared document">
           {!document ? <div className="library-reader-empty"><FileText size={24} /><p>Select a document to view its passages.</p></div> : <>
-            <header><h2>{document.title}</h2><p>{document.pageCount ? `${document.pageCount} pages · ` : ''}{document.chunkCount} {document.chunkCount === 1 ? 'chunk' : 'chunks'}</p></header>
-            {document.error && <p className="inline-error">{preparationError(document.error, document.path)}</p>}
+            <header><h2 tabIndex={-1} ref={readerHeading}>{document.title}</h2><p>{document.pageCount ? `${document.pageCount} pages · ` : ''}{document.chunkCount} {document.chunkCount === 1 ? 'chunk' : 'chunks'}</p></header>
+             {document.error && (selected.kind === 'folder' || !selectedFailure) && preparationNotice(classifyFailure(document.error, 'preparation'), document.path)}
             {document.warning && <p className="library-notice">{document.warning}</p>}
             {preparation.mode === 'ai' && <details className="library-document-instructions"><summary>{Object.hasOwn(preparation.documentInstructions, document.path) ? 'Document instructions' : 'Using shared instructions'} · Customize</summary>
               <label>Instructions for this document<textarea rows={3} value={documentOverride} onChange={e => setDocumentOverride(e.target.value)} placeholder="Leave blank to use the shared instructions." /></label>

@@ -50,7 +50,7 @@ export interface TokenSmithBridge {
   importLibrary: () => Promise<import('./collections').Collection[] | null>
   deleteLibrary: (id: string) => Promise<import('./collections').Collection[] | null>
   unloadCollection: (id: string) => Promise<import('./collections').Collection[]>
-  locateCollectionFolder: (materialId: string, path: string) => Promise<void>
+  locateCollectionFolder: (materialId: string, path: string, sourcePath?: string) => Promise<void>
   extractLibraryTopics: (materialId: string, model?: LocalModel) => Promise<CourseMaterial>
   loadTopicInventory: (collectionId: string) => Promise<import('./topic-inventory').TopicInventory | null>
   getModelContextMetadata: (model: LocalModel) => Promise<import('./model-context').ModelContextMetadata>

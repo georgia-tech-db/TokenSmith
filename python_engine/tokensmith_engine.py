@@ -7,6 +7,11 @@ Model execution belongs to Ollama or a remote provider.
 
 from __future__ import annotations
 
+try:
+    from tokensmith_errors import coded_error, provider_error
+except ImportError:
+    from python_engine.tokensmith_errors import coded_error, provider_error
+
 import json
 import hashlib
 import math
@@ -117,9 +122,11 @@ PDF_THUMBNAIL_CACHE_DIR = "tokensmith-pdf-thumbnails"
 PDF_THUMBNAIL_SCALE = 0.2
 PDF_THUMBNAIL_MAX_SIZE = (180, 240)
 try:
-    from tokensmith_embedding_limits import EMBEDDING_TEXT_LIMIT
+    from tokensmith_embedding_limits import (EMBEDDING_TEXT_LIMIT, EmbeddingInputTooLong, input_too_long,
+        embedding_byte_budget, embedding_token_limit, split_text, linked_parts)
 except ImportError:
-    from python_engine.tokensmith_embedding_limits import EMBEDDING_TEXT_LIMIT
+    from python_engine.tokensmith_embedding_limits import (EMBEDDING_TEXT_LIMIT, EmbeddingInputTooLong, input_too_long,
+        embedding_byte_budget, embedding_token_limit, split_text, linked_parts)
 
 REMOTE_EMBEDDING_TEXT_LIMIT = EMBEDDING_TEXT_LIMIT
 OLLAMA_EMBEDDING_TEXT_LIMIT = EMBEDDING_TEXT_LIMIT
@@ -681,19 +688,57 @@ def indexed_chunks(
     on_embedding_progress: Optional[Any] = None,
     existing_embedding_signatures: Optional[set[Tuple[str, str, Optional[int], Optional[int], Optional[int], Optional[int]]]] = None,
     on_chunk_indexed: Optional[Any] = None,
+    embedding_model_spec: Optional[Dict[str, Any]] = None,
+    on_chunk_split: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     indexed: List[Dict[str, Any]] = []
-    for index, chunk in enumerate(chunks, start=1):
-        text = chunk["text"]
-        chunk_embedding_model = embedding_model
-        signature = chunk_signature(path, chunk)
-        if existing_embedding_signatures is not None and signature in existing_embedding_signatures:
-            log_event(
-                "chunk_embedding_skipped",
-                path=str(path),
-                chunkIndex=index,
-                embeddingModel=chunk_embedding_model,
-            )
+    total = len(chunks)
+    budget = embedding_byte_budget(embedding_model_spec or {})
+
+    def fit(text, original, depth=0):
+        candidate = original if text == original['text'] else {**original, 'text': text, 'chunkSize': len(text)}
+        if existing_embedding_signatures is not None and chunk_signature(path, candidate) in existing_embedding_signatures:
+            log_event('chunk_embedding_skipped', path=str(path), embeddingModel=embedding_model)
+            return [(text, None)]
+        try:
+            log_event('chunk_embedding_start', path=str(path), chars=len(text), embeddingModel=embedding_model)
+            vector = embed_text(text)
+            log_event('chunk_embedding_success', path=str(path), embeddingModel=embedding_model)
+            return [(text, vector)]
+        except EmbeddingInputTooLong:
+            if depth >= 20 or len(text.strip()) <= 1:
+                raise coded_error('TS-PREP-003', 'The search model rejected even a minimal passage.', operation='embedding')
+            parts = split_text(text, max(1, len(text.encode('utf-8')) // 2))
+            if len(parts) < 2:
+                raise coded_error('TS-PREP-003', 'The passage could not be split further for this search model.', operation='embedding')
+            return [pair for part in parts for pair in fit(part, original, depth + 1)]
+
+    groups = []
+    for chunk in chunks:
+        if groups and chunk.get('parentId') and groups[-1][-1].get('parentId') == chunk['parentId']:
+            groups[-1].append(chunk)
+        else:
+            groups.append([chunk])
+    for group_index, group in enumerate(groups):
+        fitted = []
+        try:
+            for original in group:
+                pairs = [pair for text in split_text(original['text'], budget) for pair in fit(text, original)]
+                parts = linked_parts(original, [text for text, _ in pairs], f'{path}:{group_index}')
+                fitted.extend(zip(parts, pairs))
+        except Exception as error:
+            log_event('index_embedding_failed', path=str(path), error=str(error))
+            raise EngineError(f"The selected embedding model could not embed {path.name}. {error}") from error
+        additional = len(fitted) - len(group)
+        total += additional
+        if additional and on_chunk_split:
+            on_chunk_split(additional)
+        # Preserve the complete semantic unit across all of its embedding-sized parts.
+        parent = group[0].get('parentId') or fitted[0][0].get('parentId')
+        for part_index, (chunk, (text, embedding)) in enumerate(fitted, 1):
+            if parent and additional:
+                chunk = {**chunk, 'parentId': parent, 'part': part_index, 'parts': len(fitted),
+                         'tokensmithChunkId': f'{parent}-{part_index}'}
             stored_chunk = {
                 "id": create_id("chunk"),
                 "materialId": material_id,
@@ -707,7 +752,7 @@ def indexed_chunks(
                 "pageEnd": chunk.get("pageEnd"),
                 "lineFrom": chunk.get("lineFrom"),
                 "lineTo": chunk.get("lineTo"),
-                "chunkIndex": index,
+                "chunkIndex": len(indexed) + 1,
                 "chunkSize": chunk.get("chunkSize"),
                 "sectionHeader": chunk.get("sectionHeader"),
                 "tokensmithChunkId": chunk.get("tokensmithChunkId"),
@@ -716,64 +761,16 @@ def indexed_chunks(
                 "parentId": chunk.get("parentId"),
                 "part": chunk.get("part"),
                 "parts": chunk.get("parts"),
-                "embeddingModel": chunk_embedding_model,
+                "embeddingModel": embedding_model,
+                "embedding": embedding,
             }
+            if embedding is None:
+                stored_chunk.pop('embedding', None)
             indexed.append(stored_chunk)
             if on_chunk_indexed:
                 on_chunk_indexed(stored_chunk)
             if on_embedding_progress:
-                on_embedding_progress(index, len(chunks))
-            continue
-
-        log_event(
-            "chunk_embedding_start",
-            path=str(path),
-            chunkIndex=index,
-            chars=len(text),
-            embeddingModel=embedding_model,
-        )
-        try:
-            embedding = embed_text(text)
-            log_event(
-                "chunk_embedding_success",
-                path=str(path),
-                chunkIndex=index,
-                embeddingModel=chunk_embedding_model,
-            )
-        except Exception as error:
-            log_event("index_embedding_failed", path=str(path), chunkIndex=index, error=str(error))
-            raise EngineError(f"The selected embedding model could not embed {path.name}.") from error
-
-        stored_chunk = {
-            "id": create_id("chunk"),
-            "materialId": material_id,
-            "documentId": document_id,
-            "materialTitle": material_title,
-            "documentTitle": document_title,
-            "path": str(path),
-            "text": text,
-            "wordCount": chunk["wordCount"],
-            "pageStart": chunk.get("pageStart"),
-            "pageEnd": chunk.get("pageEnd"),
-            "lineFrom": chunk.get("lineFrom"),
-            "lineTo": chunk.get("lineTo"),
-            "chunkIndex": index,
-            "chunkSize": chunk.get("chunkSize"),
-            "sectionHeader": chunk.get("sectionHeader"),
-            "tokensmithChunkId": chunk.get("tokensmithChunkId"),
-            "tokensmithChapter": chunk.get("tokensmithChapter"),
-            "tokensmithChunkKind": chunk.get("tokensmithChunkKind"),
-            "parentId": chunk.get("parentId"),
-            "part": chunk.get("part"),
-            "parts": chunk.get("parts"),
-            "embeddingModel": chunk_embedding_model,
-            "embedding": embedding,
-        }
-        indexed.append(stored_chunk)
-        if on_chunk_indexed:
-            on_chunk_indexed(stored_chunk)
-        if on_embedding_progress:
-            on_embedding_progress(index, len(chunks))
+                on_embedding_progress(len(indexed), total)
     return indexed
 
 
@@ -1223,6 +1220,10 @@ def index_material(payload: Dict[str, Any]) -> Dict[str, Any]:
             rebuild_index=False,
         )
 
+    def on_chunk_split(additional):
+        nonlocal total_embeddings
+        total_embeddings += additional
+
     for file_path, document, file_chunks in prepared_files:
         def persist_indexed_chunk(stored_chunk: Dict[str, Any]) -> None:
             chunks.append(stored_chunk)
@@ -1247,6 +1248,7 @@ def index_material(payload: Dict[str, Any]) -> Dict[str, Any]:
             ),
             existing_embeddings if resume_indexing else None,
             persist_indexed_chunk,
+            model, on_chunk_split,
         )
         document["chunkCount"] = len(stored_chunks)
         document["status"] = "ready" if stored_chunks else "needsReview"
@@ -1353,7 +1355,7 @@ def remote_openai_embedding(text: str, model: Dict[str, Any]) -> List[float]:
     payload = json.dumps(
         {
             "model": model_name,
-            "input": normalize_text(text)[:REMOTE_EMBEDDING_TEXT_LIMIT],
+            "input": normalize_text(text),
         }
     ).encode("utf-8")
     request = urllib.request.Request(
@@ -1371,10 +1373,18 @@ def remote_openai_embedding(text: str, model: Dict[str, Any]) -> List[float]:
         with urllib.request.urlopen(request, timeout=45) as response:
             response_payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
+        if error.code == 401:
+            raise coded_error("TS-CLOUD-001", "Reconnect your cloud search model.", modelId=model.get("id"), operation="embedding") from error
         detail = error.read().decode("utf-8", errors="replace")[:300].replace(api_key, "[redacted]")
-        raise EngineError(f"Remote embedding request failed with HTTP {error.code}: {detail}") from error
-    except Exception as error:
-        raise EngineError(f"Remote embedding request failed: {error}") from error
+        if input_too_long(error.code, detail):
+            raise EmbeddingInputTooLong("The cloud search model input limit was exceeded.") from error
+        raise provider_error(error.code, detail, model, 'embedding') from error
+    except (ValueError, UnicodeError) as error:
+        raise coded_error('TS-MODEL-006', 'The search model returned unreadable data.', modelId=model.get('id'), operation='embedding') from error
+    except TimeoutError as error:
+        raise coded_error('TS-MODEL-003', 'The search model timed out.', modelId=model.get('id'), operation='embedding') from error
+    except OSError as error:
+        raise coded_error('TS-CLOUD-005', 'The search model could not be reached.', modelId=model.get('id'), operation='embedding') from error
 
     data = response_payload.get("data") if isinstance(response_payload, dict) else None
     embedding = data[0].get("embedding") if isinstance(data, list) and data else None
@@ -1393,9 +1403,10 @@ def ollama_embedding(text: str, model: Dict[str, Any], gpu_enabled: bool = True)
     payload = json.dumps(
         {
             "model": model_name,
-            "input": normalize_text(text)[:OLLAMA_EMBEDDING_TEXT_LIMIT],
+            "input": normalize_text(text),
             "truncate": False,
-            "options": {"num_gpu": -1 if gpu_enabled else 0},
+            "options": {"num_gpu": -1 if gpu_enabled else 0,
+                        **({"num_ctx": min(8192, embedding_token_limit(model))} if embedding_token_limit(model) else {})},
         }
     ).encode("utf-8")
     request = urllib.request.Request(
@@ -1413,9 +1424,15 @@ def ollama_embedding(text: str, model: Dict[str, Any], gpu_enabled: bool = True)
             response_payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")[:300]
-        raise EngineError(f"Ollama embedding request failed with HTTP {error.code}: {detail}") from error
-    except Exception as error:
-        raise EngineError(f"Ollama embedding request failed: {error}") from error
+        if input_too_long(error.code, detail):
+            raise EmbeddingInputTooLong("The local search model input limit was exceeded.") from error
+        raise provider_error(error.code, detail, model, 'embedding') from error
+    except (ValueError, UnicodeError) as error:
+        raise coded_error('TS-MODEL-006', 'The search model returned unreadable data.', modelId=model.get('id'), operation='embedding') from error
+    except TimeoutError as error:
+        raise coded_error('TS-MODEL-003', 'The search model timed out.', modelId=model.get('id'), operation='embedding') from error
+    except OSError as error:
+        raise coded_error('TS-MODEL-001', 'The search model could not be reached.', modelId=model.get('id'), operation='embedding') from error
 
     embeddings = response_payload.get("embeddings") if isinstance(response_payload, dict) else None
     embedding = embeddings[0] if isinstance(embeddings, list) and embeddings else None

@@ -1,9 +1,10 @@
+import { retryTime } from '../../shared/app-errors'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { LocalModel } from '../../shared/app-state'
 import { remoteProviderCatalog } from '../../shared/model-providers'
-import { isCloudConnectionModel, sameCloudConnection } from '../../shared/cloud-generators'
+import { cloudSetupCodes, isCloudConnectionModel, sameCloudConnection } from '../../shared/cloud-generators'
 import type { CloudConnection, CloudConnectionInput, CloudConnectionStatus, CloudGeneratorInput, CloudResult, CloudSetupError, ForgottenCloudConnections } from '../../shared/cloud-generators'
 import { remoteChatParameters } from './remote-chat-parameters'
 
@@ -16,15 +17,15 @@ interface Encryption {
 interface StoredConnection extends Omit<CloudConnection, 'connected'> { encryptedKey?: string }
 
 class SetupError extends Error {
-  constructor(public code: CloudSetupError['code'], message: string) { super(message) }
+  constructor(public code: CloudSetupError['code'], message: string, public retryAt?: number) { super(message) }
 }
 
 export async function cloudResult<T>(work: () => Promise<T>): Promise<CloudResult<T>> {
   try { return { ok: true, value: await work() } }
   catch (error) {
     return { ok: false, error: error instanceof SetupError
-      ? { code: error.code, message: error.message }
-      : { code: 'network', message: 'Could not complete the connection. Please try again.' } }
+      ? { code: error.code, message: error.message, failure: { code: cloudSetupCodes[error.code], ...(error.retryAt ? { retryAt: error.retryAt } : {}) } }
+      : { code: 'network', failure: { code: cloudSetupCodes.network }, message: 'Could not complete the connection. Please try again.' } }
   }
 }
 
@@ -146,7 +147,7 @@ export class CloudGeneratorService {
         const detail = (await response.text()).slice(0, 8000)
         if (response.status === 401 || /API_KEY_INVALID|invalid_api_key/i.test(detail)) throw new SetupError('credentials', 'This API key was not accepted. Check it or create a new key.')
         if (response.status === 402 || /insufficient_quota|billing|credit balance|quota.*exceed|quota.*exhaust/i.test(detail)) throw new SetupError('quota', 'This account has no API usage available. Check billing or quota with your service, then retry.')
-        if (response.status === 429) throw new SetupError('rate_limit', 'The service is receiving too many requests. Wait a moment and retry.')
+        if (response.status === 429) throw new SetupError('rate_limit', 'The service is receiving too many requests. Wait a moment and retry.', retryTime(response.headers?.get('Retry-After')))
         if (response.status === 403) throw new SetupError('access', 'This account does not have access. Check its permissions or choose another model.')
         if (response.status === 404) throw new SetupError('model', body
           ? `This model is no longer available or is not available to your account. Choose another ${operation}.`

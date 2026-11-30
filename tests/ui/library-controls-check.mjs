@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
+import { mkdir } from 'node:fs/promises'
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright')
 const server=await createServer({configFile:false,cacheDir:'node_modules/.vite-library-controls',plugins:[react()],resolve:{alias:{'@shared':resolve('src/shared')}},optimizeDeps:{entries:['tests/ui/library-preparation.html','tests/ui/topic-extraction.html']},server:{host:'127.0.0.1',port:0}})
 await server.listen()
@@ -121,6 +122,64 @@ try{
  await exporting.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/ui/library-preparation.html?export&lifecycle&parsing`)
  assert.equal(await exporting.getByRole('button',{name:'Export Library',exact:true}).isDisabled(),true)
  await exporting.close()
+ // Library overview: live jobs stay visible without opening document details.
+ await mkdir('tmp/library-ui', { recursive: true })
+ for (const width of [1280, 390]) for (const theme of ['light', 'sarah-and-duck']) {
+  const page = await browser.newPage({ viewport: { width, height: 1000 } })
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/ui/library-preparation.html?export&lifecycle&ocr-stage&theme=${theme}`)
+  const job = page.getByRole('region', { name: 'Mixed reference library preparation' })
+  await job.getByText(/OCR · 60% · About/).waitFor()
+  assert.equal(await job.getByRole('progressbar').getAttribute('value'), '60')
+  await page.screenshot({ path: `tmp/library-ui/jobs-${theme}-${width}.png`, fullPage: true })
+  await job.getByRole('button', { name: 'Pause', exact: true }).click()
+  await job.getByRole('status').filter({ hasText: 'Paused' }).waitFor()
+  assert.equal(await job.getByText(/About|Estimating time/).count(), 0, 'Paused jobs must not count down')
+  await job.getByRole('button', { name: 'Resume', exact: true }).click()
+  await job.getByText(/OCR · 60% · About/).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.preparationTest.calls), [['pause', '1'], ['resume', '1']])
+  await job.getByRole('button', { name: 'View progress', exact: true }).click()
+  await page.getByRole('region', { name: 'Preparation progress' }).waitFor()
+  await page.getByRole('button', { name: 'All libraries', exact: true }).click()
+  await page.getByRole('button', { name: 'Create New Library', exact: true }).click()
+  const form = page.getByRole('region', { name: 'Prepare document folder' })
+  await form.getByRole('button', { name: 'Choose folder or file', exact: true }).click()
+  await form.getByRole('button', { name: 'Basic Chunking', exact: true }).click()
+  const create = form.getByRole('button', { name: 'Create library', exact: true })
+  const cancel = form.getByRole('button', { name: 'Cancel', exact: true })
+  await create.scrollIntoViewIfNeeded()
+  const [primary, secondary] = await Promise.all([create.boundingBox(), cancel.boundingBox()])
+  assert.ok(Math.abs(primary.y - secondary.y) < 1 && Math.abs(primary.height - secondary.height) < 1, 'Create and Cancel must align')
+  const styles = await form.evaluate(el => {
+   const primary = getComputedStyle(el.querySelector('.folder-preparation-actions .primary-action'))
+   const secondary = getComputedStyle(el.querySelector('.folder-preparation-actions .secondary-action'))
+   return { primary: primary.backgroundColor, text: primary.color, secondary: secondary.backgroundColor }
+  })
+  assert.notEqual(styles.primary, styles.secondary, 'Create must be visually distinct from Cancel')
+  assert.notEqual(styles.primary, styles.text, 'Create label must be readable')
+  const modelControls = await form.locator('.preparation-model-controls').evaluateAll(rows => rows.map(row => {
+   const select = row.querySelector('select')
+   const button = row.querySelector('.preparation-model-connect')
+   const style = getComputedStyle(button)
+   return { select: select.getBoundingClientRect().toJSON(), button: button.getBoundingClientRect().toJSON(),
+    background: style.backgroundColor, text: style.color }
+  }))
+  assert.equal(modelControls.length, 2)
+  assert.equal(modelControls[0].button.width, modelControls[1].button.width, 'Cloud buttons must have matching widths')
+  for (const row of modelControls) {
+   assert.equal(row.background, styles.primary, 'Cloud buttons must use the primary accent color')
+   assert.notEqual(row.background, row.text, 'Cloud labels must be readable')
+   if (width > 700) {
+    assert.ok(Math.abs(row.select.y - row.button.y) < 1, 'Cloud buttons must align with their dropdowns')
+    assert.equal(row.select.height, row.button.height, 'Cloud buttons and dropdowns must have matching heights')
+   } else {
+    assert.ok(row.button.y >= row.select.bottom, 'Cloud buttons must stack below their dropdowns on mobile')
+    assert.equal(row.select.width, row.button.width)
+   }
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Library controls must fit the viewport')
+  await page.screenshot({ path: `tmp/library-ui/create-${theme}-${width}.png`, fullPage: true })
+  await page.close()
+ }
  const topicPage=await browser.newPage()
  await topicPage.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/ui/topic-extraction.html`)
  const extractButton=topicPage.getByRole('button',{name:'Extract topics',exact:true})

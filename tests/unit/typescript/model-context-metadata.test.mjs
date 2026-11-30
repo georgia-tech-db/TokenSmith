@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { requireTranspiledTs } from './ts-module-loader.mjs'
-const { ModelContextMetadataService, parseOllamaContextMetadata, parseRemoteContextMetadata } = requireTranspiledTs('src/main/engine/model-context-metadata.ts')
+const { ModelContextMetadataService, parseOllamaContextMetadata, parseRemoteContextMetadata, embeddingContextMetadata } = requireTranspiledTs('src/main/engine/model-context-metadata.ts')
 const response = data => new Response(JSON.stringify(data), {status: 200})
+
+test('embedding limits use discovered metadata and documented OpenAI limits only for the official provider', () => {
+  const model = {engine:'remote',baseUrl:'https://api.openai.com/v1',remoteModelName:'text-embedding-3-small'}
+  assert.equal(embeddingContextMetadata(model, {}).inputTokenLimit, 8192)
+  assert.equal(embeddingContextMetadata(model, {inputTokenLimit:2048}).inputTokenLimit, 2048)
+  assert.equal(embeddingContextMetadata({...model,baseUrl:'https://custom.test/v1'}, {}).inputTokenLimit, undefined)
+  assert.equal(embeddingContextMetadata({...model,remoteModelName:'unknown'}, {}).inputTokenLimit, undefined)
+  assert.equal(embeddingContextMetadata({engine:'ollama',contextLength:8192}, {contextLength:2048}).contextLength, 2048)
+})
 
 test('Ollama uses the text architecture limit, not an audio limit or Modelfile default', () => {
   assert.deepEqual(parseOllamaContextMetadata({ parameters: 'num_ctx 2048', model_info: {

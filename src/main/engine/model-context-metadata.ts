@@ -88,3 +88,21 @@ export const getModelContextMetadata = (model: LocalModel): Promise<ModelContext
 export async function withModelContextMetadata(model: LocalModel): Promise<LocalModel> {
   return mergeModelContextMetadata(model, await getModelContextMetadata(model))
 }
+
+export function embeddingContextMetadata(model: LocalModel, metadata: ModelContextMetadata): LocalModel {
+  const resolved = mergeModelContextMetadata(model, metadata)
+  if (resolved.inputTokenLimit || resolved.contextLength) return resolved
+  // OpenAI's Models API omits limits. Only apply this documented embedding limit
+  // to the official endpoint and recognized models, never to a custom provider.
+  // https://developers.openai.com/api/docs/guides/embeddings
+  if (model.engine === 'remote' && model.baseUrl &&
+      new URL(model.baseUrl).hostname === 'api.openai.com' &&
+      ['text-embedding-3-small', 'text-embedding-3-large', 'text-embedding-ada-002'].includes(model.remoteModelName || '')) {
+    return { ...resolved, inputTokenLimit: 8192 }
+  }
+  return resolved
+}
+
+export async function withEmbeddingContextMetadata(model: LocalModel): Promise<LocalModel> {
+  return embeddingContextMetadata(model, await getModelContextMetadata(model))
+}

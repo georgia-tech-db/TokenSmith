@@ -1,3 +1,4 @@
+import { appError } from './app-errors'
 import type { CourseMaterial } from './app-state'
 import type { StudyDocumentRef } from './study-scope'
 import { topicInventoryVersion, type InventoryTopic, type TopicInventory } from './topic-inventory'
@@ -11,7 +12,7 @@ export async function loadSavedTopics(store: { loadTopicInventory: (id: string) 
     const saved = await store.loadTopicInventory(id)
     const revision = materials.find(m => m.id.startsWith(`${id}/`))?.collectionRevision
     if (!saved || saved.version !== topicInventoryVersion || !saved.complete || !revision || saved.indexRevision !== revision)
-      throw new Error('No chapter topics are available yet. Extract topics from the indexed documents to choose chapters and topics here.')
+      throw appError('TS-PRACTICE-002')
     return saved
   }))
   return inventories.flatMap(i => i.topics).map(t => ({ ...t, sources: t.sources.filter(s => selected.has(`${s.materialId}:${s.documentId}`)) })).filter(t => t.sources.length)

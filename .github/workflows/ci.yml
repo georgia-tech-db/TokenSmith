@@ -45,9 +45,11 @@ jobs:
       - name: Install setup-test browser
         run: npx playwright install --with-deps chromium
       - name: Setup and library lifecycle regressions
-        run: xvfb-run -a sh -c 'npm run test:setup:ui && npm run test:setup:native'
-      - name: TypeScript unit tests with coverage
+        run: xvfb-run -a npm run test:setup:ui
+      - name: TypeScript unit and renderer tests with coverage
         run: npm run test:coverage:ts
+      - name: Desktop recovery and onboarding with coverage
+        run: xvfb-run -a npm run test:coverage:desktop
       - name: Python unit tests with coverage
         run: npm run test:coverage:python
       - name: Report line coverage

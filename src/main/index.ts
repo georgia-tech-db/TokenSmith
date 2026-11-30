@@ -1,7 +1,7 @@
+import { appError, saveFailure } from '../shared/app-errors'
 import { randomUUID } from 'node:crypto'
 import { withModelLoadingProgress } from './engine/model-loading'
 import { createBookPreparation } from './collections/book-preparation'
-import { runOllamaStudyEngine } from './engine/ollama-service'
 import { createStateWriter } from './atomic-state'
 import { materialCollectionId } from '../shared/collections'
 import type { IndexMaterialOptions } from '../shared/preparation'
@@ -78,7 +78,7 @@ const bookPreparation = createBookPreparation({
     studyDocuments: studyDocumentsWithPython, topicSources: topicSourcesWithPython,
     loadTopicInventory: id => collections().topicInventory(id),
     saveTopicInventory: (inventory, revision) => collections().saveTopicInventory(inventory, revision),
-    sendChatMessage: request => runOllamaStudyEngine(request, { signal })
+    sendChatMessage: request => sendChatMessage(request, { signal })
   })
 })
 app.on('before-quit', () => bookPreparation.cancelAll())
@@ -179,7 +179,8 @@ async function saveAppState(state: AppStateSnapshot): Promise<AppStateSnapshot> 
   rememberRemoteModelApiKeys(state.models)
   const safeState = sanitizeAppStateSecrets(removeRetiredModelState({ ...state, collectionFormatVersion: 1 }))
 
-  await writeStateSnapshot(statePath, JSON.stringify(safeState, null, 2))
+  try { await writeStateSnapshot(statePath, JSON.stringify(safeState, null, 2)) }
+  catch (reason) { const failure = saveFailure(reason); throw appError(failure.code, failure) }
 
   return safeState
 }
@@ -327,7 +328,7 @@ async function resolveIndexedPdfSource(source: ChatSource): Promise<IndexedPdfSo
 
     const pdfStat = existsSync(pdfPath) ? statSync(pdfPath) : undefined
     if (!pdfStat?.isFile()) {
-      throw new Error('The original PDF is unavailable. Use Locate files in Library to find it.')
+      throw appError('TS-FILE-002', { materialId: source.materialId, operation: 'read' })
     }
 
     return {
@@ -426,7 +427,7 @@ async function getMarkdownForSource(source: ChatSource): Promise<MarkdownSourceD
 
   const markdownStat = existsSync(markdownPath) ? statSync(markdownPath) : undefined
   if (!markdownStat?.isFile()) {
-    throw new Error('The original document is unavailable. Use Locate files in Library to find it.')
+    throw appError('TS-FILE-002', { materialId: source.materialId, operation: 'read' })
   }
 
   return {
@@ -616,7 +617,7 @@ app.whenReady().then(async () => {
       await cancelCollectionIndexing(id)
     })
   })
-  ipcMain.handle('collections:locate-folder', (_event, materialId: string, path: string) => locateCollectionFolder(materialId, path))
+  ipcMain.handle('collections:locate-folder', (_event, materialId: string, path: string, sourcePath?: string) => locateCollectionFolder(materialId, path, sourcePath))
   ipcMain.handle('collections:topic-inventory', (_event, id: string) => collections().topicInventory(id))
   ipcMain.handle('library:pick-materials', () => pickMaterials())
   ipcMain.handle('library:pick-document-folder', () => pickDocumentSource())

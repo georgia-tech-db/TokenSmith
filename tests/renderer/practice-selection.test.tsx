@@ -1,0 +1,222 @@
+import { appError } from '../../src/shared/app-errors'
+import React from 'react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { App } from '../../src/renderer/src/App'
+import type { TokenSmithBridge } from '../../src/shared/bridge'
+import type { StudyDocument, StudyDocumentRef } from '../../src/shared/study-scope'
+
+vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn() }))
+
+const available: StudyDocument = { materialId: 'course/1', documentId: 1, title: 'Notes.md', path: '/notes.md', collectionName: 'Course', chunkCount: 2 }
+const valid = { materialId: available.materialId, documentId: 1 }
+// Same numeric ID in another library must not match the available document.
+const missing = { materialId: 'closed/1', documentId: 1 }
+function fixture(scope: StudyDocumentRef[], active = false) {
+  const history = { id: 'saved', createdAt: '2026-11-30', updatedAt: '2026-11-30', topic: { title: 'Saved topic' },
+    documents: [{ ...available, ...missing }], modelId: 'cloud', modelSettings: {}, questions: [], currentIndex: 0 }
+  let state: any = { activeScreen: 'practice', studyScope: scope,
+    practice: { mode: 'practice', draftScope: scope, sessions: [history], ...(active ? { activeSessionId: 'saved' } : {}) },
+    models: [{ id: 'cloud', name: 'Cloud chat', engine: 'remote', role: 'generator', status: 'ready', remoteModelName: 'test',
+      providerId: 'custom', baseUrl: 'https://fixture.example/v1', connectionId: 'fixture', cloudCredentialStatus: 'connected', addedAt: '' }],
+    selectedModelId: 'cloud', settings: { application: { suggestionMode: 'off' } }, conversations: [],
+    materials: [{ id: available.materialId, collectionId: 'course', title: 'Course', path: '/notes.md', status: 'ready', chunkCount: 2, kind: 'document', addedAt: '' }] }
+  let resolve!: (documents: StudyDocument[]) => void
+  let reject!: (reason: Error) => void
+  const catalog = new Promise<StudyDocument[]>((yes, no) => { resolve = yes; reject = no })
+  const bridge = { getAppVersion: async () => 'test', loadAppState: async () => state,
+    saveAppState: vi.fn(async next => { state = next; return next }), listEngines: async () => [],
+    listCollections: async () => [{ id: 'course', name: 'Course', loaded: true }], listMaterials: async () => state.materials,
+    studyDocuments: vi.fn(() => catalog), loadTopicInventory: async () => null,
+    sendChatMessage: vi.fn(), cancelChatRequest: vi.fn(async () => {}),
+    onMaterialIndexProgress: () => () => {}, onOllamaPullProgress: () => () => {} }
+  window.tokensmith = bridge as unknown as TokenSmithBridge
+  return { bridge, state: () => state, resolve, reject }
+}
+
+it('automatically removes only unavailable Practice selections and persists the repaired scope', async () => {
+  const f = fixture([missing, valid]); render(<App />)
+  await screen.findByRole('heading', { name: 'Practice' })
+  expect(f.state().studyScope).toEqual([missing, valid])
+  await act(async () => f.resolve([available]))
+  await waitFor(() => expect(f.state().studyScope).toEqual([valid]))
+  expect(f.state().practice.draftScope).toEqual([valid])
+  expect(f.state().practice.sessions[0].documents[0]).toMatchObject(missing)
+  expect(screen.queryByText('Selected documents are unavailable.')).toBeNull()
+})
+
+it('clears an entirely unavailable selection without choosing unrelated documents', async () => {
+  const f = fixture([missing]); render(<App />)
+  await act(async () => f.resolve([available]))
+  await screen.findByText('No document selected.')
+  await waitFor(() => expect(f.state().studyScope).toEqual([]))
+  expect(f.state().practice.sessions).toHaveLength(1)
+})
+
+it('preserves selections while loading or on catalog failure, and repairs them after retry', async () => {
+  const scope = [missing, valid]
+  const f = fixture(scope); render(<App />)
+  await waitFor(() => expect(f.bridge.studyDocuments).toHaveBeenCalled())
+  expect(f.state().studyScope).toEqual(scope)
+  await act(async () => f.reject(Error('Catalog unavailable')))
+  expect(f.state().studyScope).toEqual(scope)
+  f.bridge.studyDocuments.mockResolvedValue([available])
+  const user = (await import('@testing-library/user-event')).default.setup()
+  await user.click(screen.getByRole('button', { name: 'Toggle Documents' }))
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(f.state().studyScope).toEqual([valid]))
+})
+
+it('keeps an active saved session and its original evidence when its library is unavailable', async () => {
+  const f = fixture([missing], true); render(<App />)
+  await act(async () => f.resolve([available]))
+  await screen.findByText('Open the library to continue this practice.')
+  expect(f.state().practice.activeSessionId).toBe('saved')
+  expect(f.state().studyScope).toEqual([missing])
+  expect(f.state().practice.sessions[0].documents[0]).toMatchObject(missing)
+})
+
+function questionFixture() {
+  const f = fixture([valid], true)
+  const source = { ...available, chunkId: 'one', locator: 'Page 1', excerpt: 'Leaves use sunlight to make sugars.', context: 'Leaves use sunlight to make sugars.' }
+  const session = f.state().practice.sessions[0]
+  session.documents = [available]
+  session.topic = { title: 'Photosynthesis', prepared: true, sources: [source] }
+  return { ...f, source }
+}
+
+for (const structured of [false, true]) for (const engine of ['ollama', 'remote']) it(`${structured ? 'coded' : 'legacy'} ${engine} timeout shows useful advice and retries the same question without losing its documents`, async () => {
+  const f = questionFixture()
+  Object.assign(f.state().models[0], { engine, name: engine === 'ollama' ? 'Ollama gemma4:26b' : 'Cloud chat', ollamaModelName: 'gemma4:26b' })
+  f.bridge.sendChatMessage.mockRejectedValueOnce(structured ? appError('TS-MODEL-003', {modelName:f.state().models[0].name}) : new Error("Error invoking remote method 'engine:chat': TimeoutError: The operation was aborted due to timeout"))
+    .mockResolvedValueOnce({ text: JSON.stringify({ question: 'Leaves use sunlight to make sugars.', correctAnswer: true,
+      objective: 'Understand photosynthesis', criteria: [{ id: 'c1', description: 'Sunlight provides energy', evidence: [{ sourceKey: 'course/1:1:one', quote: f.source.excerpt }] }],
+      assumptions: [], explanation: 'Sunlight provides energy for making sugars.' }), sources: [f.source] })
+  render(<App />)
+  await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Retry question' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(`${f.state().models[0].name} took too long`)
+  expect(alert.textContent).toContain('do not need to upload them again')
+  expect(alert.textContent).toContain('TS-MODEL-003')
+  expect(screen.getByRole('button', { name: engine === 'ollama' ? 'Open Ollama' : 'Reconnect cloud model' })).toBeTruthy()
+  expect(f.state().studyScope).toEqual([valid])
+  expect(f.state().practice.activeSessionId).toBe('saved')
+  await user.click(screen.getByRole('button', { name: 'Retry question' }))
+  await waitFor(() => expect(f.state().practice.sessions[0].questions).toHaveLength(1))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2)
+  for (const [request] of f.bridge.sendChatMessage.mock.calls) {
+    expect(request.retrievedSources).toEqual([f.source])
+    expect(request.model.engine).toBe(engine)
+  }
+})
+
+it('reconnects expired cloud credentials in place and keeps the practice session ready to retry', async () => {
+  const f = questionFixture(); const model = f.state().models[0]
+  f.bridge.sendChatMessage.mockRejectedValueOnce(appError('TS-CLOUD-001', {modelId:model.id}))
+  const connect = vi.fn(async () => ({ok:true,value:model}))
+  Object.assign(f.bridge, {
+    getCloudConnections: async () => ({connections:[],secureStorageAvailable:false}),
+    discoverCloudModels: async () => ({ok:true,value:['test']}), connectCloudGenerator: connect, cancelCloudSetup: async () => {}
+  })
+  render(<App/>); await act(async()=>f.resolve([available])); const user=userEvent.setup()
+  await user.click(await screen.findByRole('button',{name:'Retry question'}))
+  await user.click(await screen.findByRole('button',{name:'Reconnect cloud model'}))
+  await user.type(await screen.findByLabelText(/API key$/, {selector:'input'}), 'replacement-key')
+  await user.click(screen.getByRole('button',{name:'Connect and find models'}))
+  await user.click(await screen.findByRole('radio',{name:'test'}))
+  await user.click(screen.getByRole('button',{name:'Use this model'}))
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+  expect(connect).toHaveBeenCalledOnce()
+  expect(f.state().practice.activeSessionId).toBe('saved')
+  expect(f.state().studyScope).toEqual([valid])
+  expect(screen.getByRole('button',{name:'Retry question'})).toBeTruthy()
+})
+
+for (const code of ['TS-APP-003','TS-APP-004'] as const) it(`${code} keeps current state and retries saving without losing the selected documents`, async () => {
+ const f=fixture([valid]); const save = f.bridge.saveAppState.getMockImplementation()!
+ f.bridge.saveAppState.mockRejectedValue(appError(code))
+ render(<App/>); await act(async()=>f.resolve([available])); const user=userEvent.setup()
+ await screen.findByText(`Error code: ${code}`)
+ expect(screen.getByText(/have not been saved/)).toBeTruthy()
+ f.bridge.saveAppState.mockImplementation(save)
+ await user.click(screen.getByRole('button',{name:'Retry saving'}))
+ await waitFor(()=>expect(screen.queryByText(`Error code: ${code}`)).toBeNull())
+ expect(f.state().studyScope).toEqual([valid])
+ expect(f.state().practice.sessions).toHaveLength(1)
+})
+
+it('retains an answered practice question when saving fails, then saves that same answer on retry', async () => {
+ const f=questionFixture()
+ f.state().practice.sessions[0].questions=[{id:'q1',text:'Leaves use sunlight to make sugars.',format:'true_false',correctAnswer:true,
+  rubric:{objective:'Photosynthesis',criteria:[{id:'c1',description:'Sunlight',evidence:[{sourceKey:'course/1:1:one',quote:f.source.excerpt}]}],assumptions:[]},
+  referenceAnswer:'Sunlight provides energy.',sources:[f.source],draft:'',attempts:[]}]
+ render(<App/>);await act(async()=>f.resolve([available]));const user=userEvent.setup()
+ await screen.findByRole('button',{name:'True'})
+ const save=f.bridge.saveAppState.getMockImplementation()!
+ f.bridge.saveAppState.mockRejectedValue(appError('TS-APP-004'))
+ await user.click(screen.getByRole('button',{name:'True'}))
+ const notice=await screen.findByText('Changes have not been saved. Keep this window open until saving succeeds.')
+ expect(screen.getByText('Leaves use sunlight to make sugars.')).toBeTruthy()
+ f.bridge.saveAppState.mockImplementation(save)
+ const retry=notice.closest('.recovery-notice')!.querySelector('button')!
+ await user.click(retry)
+ await waitFor(()=>expect(screen.queryByText('Changes have not been saved. Keep this window open until saving succeeds.')).toBeNull())
+ expect(f.state().practice.sessions[0].questions[0].attempts).toHaveLength(1)
+ expect(f.state().practice.sessions[0].questions[0].attempts[0].answer).toBe('True')
+})
+
+for (const [message, code] of [
+  ['A selected topic is unavailable. Choose topics from the current book preparation.', 'TS-PRACTICE-003'],
+  ['No supporting passages were found for this topic in the selected documents.', 'TS-PRACTICE-001']
+]) it(`recovers from ${code} with a current topic while preserving the previous session`, async () => {
+  const f = questionFixture()
+  f.bridge.sendChatMessage.mockRejectedValueOnce(Error(message))
+  render(<App />); await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Retry question' }))
+  expect((await screen.findByRole('alert')).textContent).toContain(code)
+  await user.click(screen.getByRole('button', { name: 'Choose current topics' }))
+  await screen.findByLabelText('Your topic')
+  await waitFor(() => expect(f.state().practice.activeSessionId).toBeUndefined())
+  expect(f.state().practice.sessions[0].documents).toEqual([available])
+  expect(f.state().studyScope).toEqual([valid])
+})
+
+it('switches to a smaller model in the same practice session after a memory failure', async () => {
+  const f = questionFixture()
+  f.state().models.push({ ...f.state().models[0], id: 'small', remoteModelName: 'smaller-model' })
+  f.bridge.sendChatMessage.mockRejectedValueOnce(Error('Model requires more system memory.'))
+  render(<App />); await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Retry question' }))
+  await user.click(await screen.findByRole('button', { name: 'Choose another practice model' }))
+  await user.click(screen.getByRole('button', { name: 'smaller-model' }))
+  await waitFor(() => expect(f.state().practice.sessions[0].modelId).toBe('small'))
+  expect(f.state().practice.activeSessionId).toBe('saved')
+  expect(f.state().practice.sessions[0].documents).toEqual([available])
+})
+
+it('reopens the quiz picker after invalid JSON and imports a corrected quiz without losing history', async () => {
+  const f = fixture([valid]); render(<App />); await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  const input = await screen.findByLabelText('Import Quiz', { selector: 'input' }) as HTMLInputElement
+  const file = (text: string) => Object.assign(new File([text], 'quiz.json', { type: 'application/json' }), { text: async () => text })
+  await user.upload(input, file('private malformed content'))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('TS-PRACTICE-004')
+  expect(alert.textContent).not.toContain('private malformed')
+  const pick = vi.spyOn(input, 'click')
+  await user.click(screen.getByRole('button', { name: 'Choose another quiz file' }))
+  expect(pick).toHaveBeenCalledOnce()
+  const corrected = { version: 1, id: 'quiz', revision: '1', courseId: 'course', title: 'Quiz',
+    items: [{ id: 'one', revision: '1', concept: { id: 'a', title: 'Biology' }, question: 'Leaves use sunlight.', format: 'true_false',
+      correctAnswer: true, criteria: ['Light'], explanation: 'Leaves use solar energy.' }] }
+  await user.upload(input, file(JSON.stringify(corrected)))
+  await waitFor(() => expect(f.state().practice.sessions).toHaveLength(2))
+  expect(f.state().practice.sessions[0].assessment.packId).toBe('quiz')
+  expect(f.state().practice.sessions[1].id).toBe('saved')
+})

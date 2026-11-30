@@ -1,5 +1,7 @@
+import { appError } from '../../shared/app-errors'
 import { readCurrentCollection } from '../collections/collection-read'
 import { observeModelLoading } from '../engine/model-loading'
+import { withEmbeddingContextMetadata } from '../engine/model-context-metadata'
 import { localDocuments, qualifyMaterial, qualifyDocument, qualifySource, mergeCollectionSources } from '../collections/collection-routing'
 import { CollectionRegistry, type MountedCollection } from '../collections/collection-registry'
 import { collectionMaterialId, splitMaterialId } from '../../shared/collections'
@@ -11,7 +13,7 @@ import { modelWithRememberedRemoteApiKey } from '../engine/remote-model-secrets'
 import { app, BrowserWindow } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve, relative, isAbsolute } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { ChatSource, CourseMaterial, LocalModel, MaterialIndexProgress, SearchMode } from '../../shared/app-state'
 import type { CleaningPreviewResult, LibrarySearchResult, TokenSmithLogFile } from '../../shared/engine'
@@ -672,6 +674,8 @@ export async function indexMaterialWithPython(
 ): Promise<CourseMaterial> {
   if (!materialId) throw new Error('Open a library before adding documents.')
   const { collection, localId } = collections().forMaterial(materialId)
+  const embeddingModel = resolveEmbeddingModel(model)
+  const resolvedModel = embeddingModel ? await withEmbeddingContextMetadata(embeddingModel) : undefined
   await collections().revise(collection)
   collections().current(collection)
   const result = await requestPython<IndexMaterialResult>(
@@ -683,7 +687,7 @@ export async function indexMaterialWithPython(
       title: options?.title,
       cleaningProfileId: options?.cleaningProfileId,
       cleaningRuleIds: options?.cleaningRuleIds,
-      model: resolveEmbeddingModel(model),
+      model: resolvedModel,
       preparation: options?.preparation,
       preparationModel: options?.preparationModel ? modelWithRememberedRemoteApiKey(options.preparationModel) : undefined,
       embeddingGpuEnabled: normalizeEmbeddingGpuEnabled(options?.embeddingGpuEnabled),
@@ -804,7 +808,7 @@ export async function listIndexedMaterialsWithPython(): Promise<CourseMaterial[]
     const topicsReady = inventory?.complete && inventory.indexRevision === collection.indexRevision
     return result.materials.map(material => qualifyMaterial(collections(), collection, material.status === 'ready' && material.preparation?.extractTopics !== false && !topicsReady ? {
       ...material, status: 'needsReview', detail: 'Chapter topics need preparation',
-      error: 'Finish or resume book preparation to generate chapter topics.'
+      error: appError('TS-PREP-006').message
     } : material))
   }))
   return results.flat()
@@ -851,12 +855,20 @@ export async function resolveSourceDocumentWithPython(source: ChatSource): Promi
     thumbnailPath: result.source.thumbnailPath ? collections().sourcePath(collection, result.source.thumbnailPath) : undefined }
 }
 
-export async function locateCollectionFolder(materialId: string, path: string): Promise<void> {
+export async function locateCollectionFolder(materialId: string, path: string, sourcePath?: string): Promise<void> {
   const { collection, localId } = collections().forMaterial(materialId)
   const result = await storeRequest<ListMaterialsResult>(collection, 'list_materials', {})
   const material = result.materials.find(m => m.id === localId)
   if (!material?.path) throw new Error('This document is no longer in the library.')
-  await collections().locateFolder(materialId, resolve(collection.path, material.kind === 'folder' ? material.path : dirname(material.path)), path)
+  const from = resolve(collection.path, material.kind === 'folder' ? material.path : dirname(material.path))
+  const original = sourcePath || (material.kind !== 'folder' ? resolve(collection.path, material.path) : undefined)
+  if (original) {
+    const suffix = relative(from, resolve(collection.path, original))
+    if (suffix.startsWith('..') || isAbsolute(suffix) || !existsSync(resolve(path, suffix)) || !statSync(resolve(path, suffix)).isFile()) {
+      throw new Error('The original file is not in this folder. Choose the original document folder, keeping its filenames and subfolders.')
+    }
+  }
+  await collections().locateFolder(materialId, from, path)
 }
 
 

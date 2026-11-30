@@ -70,7 +70,7 @@ test('invalid loads, duplicate copies, and nonempty creates leave current mounts
   const bad = join(f.root, 'bad'); await mkdir(bad)
   await assert.rejects(f.registry.load(bad))
   await writeFile(join(bad, 'collection.json'), JSON.stringify({ ...f.one, version: 500 }))
-  await assert.rejects(f.registry.load(bad), /saved TokenSmith library/)
+  await assert.rejects(f.registry.load(bad), /TS-LIB-005/)
   await writeFile(join(bad, 'collection.json'), await readFile(join(f.a, 'collection.json')))
   await writeFile(join(bad, 'tokensmith.sqlite'), 'test')
   await assert.rejects(f.registry.load(bad), /already open/)
