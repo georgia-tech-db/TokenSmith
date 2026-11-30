@@ -1028,6 +1028,7 @@ def find_existing_chunk_id(conn: sqlite3.Connection, document_id: int, chunk: Di
           AND COALESCE(line_from, -1) = COALESCE(?, -1)
           AND COALESCE(line_to, -1) = COALESCE(?, -1)
           AND COALESCE(chunk_size, -1) = COALESCE(?, -1)
+          AND COALESCE(tokensmith_chunk_id, '') = COALESCE(?, '')
         LIMIT 1
         """,
         (
@@ -1037,6 +1038,7 @@ def find_existing_chunk_id(conn: sqlite3.Connection, document_id: int, chunk: Di
             chunk.get("lineFrom"),
             chunk.get("lineTo"),
             chunk.get("chunkSize"),
+            chunk.get("tokensmithChunkId"),
         ),
     ).fetchone()
     return int(row["id"]) if row else None

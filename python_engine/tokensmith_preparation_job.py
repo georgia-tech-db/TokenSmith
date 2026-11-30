@@ -14,7 +14,12 @@ except ImportError:
     from python_engine.tokensmith_ocr import read_pdf, shared_rapid_model_dir
 
 
-PDF_NEEDS_OCR = 'This PDF needs OCR. Set OCR to Yes, choose Rapid OCR or Gemma OCR, then resume preparation.'
+try:
+    from tokensmith_errors import coded_error, document_error
+except ImportError:
+    from python_engine.tokensmith_errors import coded_error, document_error
+
+PDF_NEEDS_OCR = str(coded_error('TS-FILE-006', 'This PDF needs OCR. Set OCR to Yes, choose Rapid OCR or Gemma OCR, then resume preparation.'))
 
 def job_directory(user_data_path: str, path: str) -> Path:
     return Path(user_data_path) / 'preparation' / digest(str(Path(path).expanduser().resolve()))
@@ -39,7 +44,7 @@ def prepare_document(file_path: Path, material_id: str, payload: dict, engine: A
     settings = payload['preparation']
     suffix = file_path.suffix.lower()
     if suffix not in engine.SUPPORTED_EXTENSIONS:
-        raise ValueError('Only PDF, Markdown, and text documents are supported.')
+        raise coded_error('TS-FILE-001', 'Only PDF, Markdown, and text documents are supported.')
     ocr = settings.get('ocr', 'none')
     if settings.get('mode') not in ('basic', 'ai') or ocr not in ('none', 'rapid', 'gemma'):
         raise ValueError('Choose a valid OCR and chunking mode.')
@@ -54,11 +59,17 @@ def prepare_document(file_path: Path, material_id: str, payload: dict, engine: A
                 pages, page_count = engine.extract_pdf_pages_pdfium(file_path,
                     payload.get('cleaningProfileId') or engine.DEFAULT_CLEANING_PROFILE_ID, payload.get('cleaningRuleIds'))
             else:
-                pages, page_count = read_pdf(file_path, ocr, complete, cache / 'ocr',
-                    lambda done, total, message: progress(done, total * 2, message,
-                        stage='Model setup' if message.startswith(('Loading ', 'Downloading ')) else 'OCR',
-                        stageCompleted=done, stageTotal=total),
-                    model_dir=shared_rapid_model_dir(payload, lambda message: progress(0, 1, message, stage='Model setup')) if ocr == 'rapid' else None)
+                try:
+                    pages, page_count = read_pdf(file_path, ocr, complete, cache / 'ocr',
+                        lambda done, total, message: progress(done, total * 2, message,
+                            stage='Model setup' if message.startswith(('Loading ', 'Downloading ')) else 'OCR',
+                            stageCompleted=done, stageTotal=total),
+                        model_dir=shared_rapid_model_dir(payload, lambda message: progress(0, 1, message, stage='Model setup')) if ocr == 'rapid' else None)
+                except Exception as error:
+                    classified = document_error(error)
+                    if 'TOKENSMITH_ERROR:' in str(classified):
+                        raise classified
+                    raise coded_error('TS-PREP-001', f'OCR could not finish reading this PDF. {error}') from error
         else:
             # Markdown and plain text never enter an OCR engine, even when enabled for PDFs.
             with file_path.open(encoding='utf-8', newline='') as source:
@@ -120,7 +131,7 @@ def index(payload: dict, engine: Any) -> dict:
         from python_engine.tokensmith_store import upsert_material
     path = Path(payload['path']).expanduser().resolve()
     if not path.exists():
-        raise ValueError('The selected collection no longer exists.')
+        raise coded_error('TS-FILE-002', 'The selected collection no longer exists.')
     user_data = payload['userDataPath']
     settings = payload['preparation']
     if settings.get('mode') not in ('basic', 'ai'):
@@ -128,7 +139,7 @@ def index(payload: dict, engine: Any) -> dict:
     model = payload.get('preparationModel') or {}
     files = engine.supported_files(path)
     if not files:
-        raise ValueError('No PDF, Markdown, or text documents were found.')
+        raise coded_error('TS-FILE-001', 'No PDF, Markdown, or text documents were found.')
     directory = job_directory(user_data, str(path))
     material_id = str(payload.get('materialId') or engine.find_material_id_by_import_path(user_data, str(path)) or engine.create_id('material'))
     previous = next((m for m in engine.list_materials(user_data) if m['id'] == material_id or m.get('path') == str(path)), None)
@@ -167,7 +178,7 @@ def index(payload: dict, engine: Any) -> dict:
             documents.append(document)
             prepared.append((file_path, document, chunks))
         except Exception as error:
-            entry.update(status='needsReview', error=str(error))
+            entry.update(status='needsReview', error=str(document_error(error)))
         report_documents.append(entry)
         write_json(directory / 'report.json', {'documents': report_documents, 'updatedAt': datetime.now().isoformat()})
 
@@ -177,16 +188,19 @@ def index(payload: dict, engine: Any) -> dict:
     # A failed document must not make its old searchable content disappear during an update.
     # Other documents are prepared and cached; retry only needs to complete the failed work.
     if failures and previous:
-        raise ValueError(f'{len(failures)} documents need attention. Completed preparation is saved; the previous index is still available. ' + failures[0]['error'])
+        raise coded_error('TS-PREP-005', f'{len(failures)} documents need attention. The previous index is still available.')
 
     embedding_model = payload.get('model') or {}
+    if embedding_model.get('engine') == 'remote' and not embedding_model.get('apiKey'):
+        raise coded_error('TS-CLOUD-001', 'Reconnect your cloud search model.', modelId=embedding_model.get('id'), operation='embedding')
     progress('embedding', 50, 'Preparing search model', processedFiles=len(files))
     embedding_key, embed, reason = engine.resolve_embedding_provider_from_spec(embedding_model, payload.get('embeddingGpuEnabled') is not False)
     if reason or embed is None:
-        raise ValueError('The embedding model is unavailable: ' + str(reason or 'Choose an embedder.'))
+        raise coded_error('TS-MODEL-002', 'The embedding model is unavailable.', modelId=embedding_model.get('id'), operation='embedding')
     total = sum(len(chunks) for _, _, chunks in prepared)
     count, stored = 0, []
-    embedding_cache = directory / 'embeddings' / digest(embedding_key)
+    # Older adapters silently truncated inputs; do not reuse those vectors.
+    embedding_cache = directory / 'embeddings' / 'full-input-v2' / digest(embedding_key)
 
     def cached_embed(text: str) -> list:
         filename = embedding_cache / (digest(text) + '.json')
@@ -196,13 +210,25 @@ def index(payload: dict, engine: Any) -> dict:
             write_json(filename, vector)
         return vector
 
+    def on_split(additional: int) -> None:
+        nonlocal total
+        total += additional
+
     for file_path, document, chunks in prepared:
         def on_embedding(done: int, size: int) -> None:
             progress('embedding', 50 + round((count + done) / total * 44), f'Making {file_path.name} searchable',
                      processedFiles=len(files), processedEmbeddings=count + done, totalEmbeddings=total)
-        stored.extend(engine.indexed_chunks(material_id, title, document['id'], document['title'], file_path,
-                                             chunks, embedding_key, cached_embed, on_embedding))
-        count += len(chunks)
+        indexed = engine.indexed_chunks(material_id, title, document['id'], document['title'], file_path,
+                                       chunks, embedding_key, cached_embed, on_embedding,
+                                       embedding_model_spec=embedding_model, on_chunk_split=on_split)
+        stored.extend(indexed)
+        count += len(indexed)
+        document['chunkCount'] = len(indexed)
+        entry = next(d for d in report_documents if d['path'] == str(file_path))
+        entry['chunkCount'] = len(indexed)
+        # Details and citations must describe the actual searchable parts, not oversized originals.
+        write_json(directory / entry['chunksFile'], [{k: v for k, v in chunk.items() if k != 'embedding'} for chunk in indexed])
+        write_json(directory / 'report.json', {'documents': report_documents, 'updatedAt': datetime.now().isoformat()})
     material = engine.summarize_material(path, material_id, documents, stored)
     material.update(title=title, fileCount=len(files), preparation=settings, preparationModelName=model.get('name'),
                     preparationIssueCount=len(failures) + sum(bool(d.get('warning')) for d in report_documents),

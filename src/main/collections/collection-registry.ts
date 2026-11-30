@@ -1,3 +1,4 @@
+import { appError } from '../../shared/app-errors'
 import { libraryNameKey } from '../../shared/library-name'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -28,7 +29,8 @@ async function writeJson(path: string, value: unknown) {
 }
 function manifest(value: unknown): CollectionManifest {
   const m = value as Partial<CollectionManifest> | null
-  if (!m || m.format !== 'tokensmith-collection' || m.version !== 1) throw new Error('Choose a saved TokenSmith library. To add documents, use New library.')
+  if (m?.format === 'tokensmith-collection' && m.version !== 1) throw appError('TS-LIB-005')
+  if (!m || m.format !== 'tokensmith-collection') throw new Error('Choose a saved TokenSmith library. To add documents, use New library.')
   if (typeof m.id !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(m.id) || typeof m.name !== 'string' || !m.name.trim() || m.name.length > 200 ||
       typeof m.indexRevision !== 'string' || !m.indexRevision || m.indexRevision.length > 100) throw new Error('The library information is incomplete.')
   return { format: m.format, version: 1, id: m.id, name: m.name, indexRevision: m.indexRevision,

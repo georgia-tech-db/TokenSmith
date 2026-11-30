@@ -1,3 +1,7 @@
+import { useRetryDelay } from './useRetryDelay'
+import { appError, classifyFailure, readAppFailure, errorMessage, saveFailure } from '@shared/app-errors'
+import { RecoveryNotice } from './RecoveryNotice'
+import { SourceRecovery } from './SourceRecovery'
 import { assessmentSession, assessmentLocked, assessmentDisplayQuestion, parseAssessmentPack, exportPractice, practiceConceptKey } from '@shared/practice-study'
 import { practiceMastery, removePracticeHistory } from '@shared/practice-mastery'
 import { practiceQuestionPlan, practiceTopics, practiceTopicKey } from '@shared/practice-question-plan'
@@ -63,6 +67,8 @@ export function PracticeScreen(props: Props) {
   const documents = catalog.documents
   const { historyOpen: sidebarOpen, onHistoryOpenChange: setSidebarOpen, materialsOpen, onMaterialsOpenChange: setMaterialsOpen } = props
   const [autoNext, setAutoNext] = useState<{ sessionId: string; questionId: string }>()
+  const [importReason, setImportReason] = useState('')
+  const [modelPickerRequest, openModelPicker] = useState(0)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const quizFileInput = useRef<HTMLInputElement>(null)
@@ -96,6 +102,14 @@ export function PracticeScreen(props: Props) {
   const scope = props.scope
   const scopeKey = studyScopeKey(scope)
   const selected = scope.map(studyDocumentKey)
+  useEffect(() => {
+    // A successful catalog load is authoritative for a new practice selection.
+    // Saved sessions keep their original evidence, including closed libraries.
+    if (!isActive || session || catalog.status !== 'ready') return
+    const available = new Set(documents.map(studyDocumentKey))
+    const remaining = scope.filter(document => available.has(studyDocumentKey(document)))
+    if (remaining.length !== scope.length) props.onScopeChange(remaining)
+  }, [isActive, session, catalog.status, documents, scope, props.onScopeChange])
   function setScope(scope: StudyDocumentRef[]) {
     stop(); setError(''); setReviewOpen(false)
     props.onScopeChange(scope)
@@ -185,7 +199,7 @@ export function PracticeScreen(props: Props) {
         setAutoNext({ sessionId: updated.id, questionId: updated.questions[updated.currentIndex].id })
       }
     } catch (reason) {
-      setUnsaved(action); setError(reason instanceof Error ? reason.message : String(reason))
+      setUnsaved(action); const failure = saveFailure(reason); setError(appError(failure.code, failure).message)
     } finally { submitting.current = false; setSaving(false) }
   }
   useEffect(() => {
@@ -213,7 +227,10 @@ export function PracticeScreen(props: Props) {
       const created = assessmentSession(pack, `assessment-${crypto.randomUUID()}`, settings.modelDefaults, new Date().toISOString())
       props.onScopeChange([])
       await persist({ sessionId: created.id, kind: 'import' }, current => ({ ...current, activeSessionId: created.id, sessions: [created, ...current.sessions] }))
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    } catch (e) {
+      setImportReason(e instanceof SyntaxError ? 'Choose a valid JSON quiz file.' : e instanceof Error ? e.message : 'Choose another quiz file.')
+      setError(appError('TS-PRACTICE-004').message)
+    }
   }
   async function exportSession() {
     if (!session || unsaved) return
@@ -229,7 +246,7 @@ export function PracticeScreen(props: Props) {
       document.body.append(link); link.click(); link.remove()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not export the practice record.')
+      setError(appError('TS-APP-004', { operation: 'export' }).message)
     }
   }
   async function finishAssessment() {
@@ -247,7 +264,7 @@ export function PracticeScreen(props: Props) {
     if (operation.current) return
     const selectedModel = models.find(item => item.id === target.modelId)
     if (!window.tokensmith || !selectedModel || selectedModel.status !== 'ready') {
-      setError('The model used for this session is unavailable. Reconnect it before continuing.')
+      setError(appError('TS-MODEL-002').message)
       return
     }
     const id = crypto.randomUUID()
@@ -269,7 +286,9 @@ export function PracticeScreen(props: Props) {
       progress.finish(id, 'Practice ready')
     } catch (reason) {
       if (operation.current?.id !== id || controller.signal.aborted) return
-      setError(reason instanceof Error ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(reason))
+      let failure = classifyFailure(reason, 'practice')
+      if (failure.code === 'TS-APP-999') failure = classifyFailure(reason, selectedModel.engine === 'remote' ? 'cloud-chat' : 'local-chat')
+      setError(appError(failure.code, { modelName: selectedModel.name, ...failure }).message)
       progress.cancel(id)
     } finally {
       sourcePreview.finish(id)
@@ -278,14 +297,14 @@ export function PracticeScreen(props: Props) {
   }
   function generate(target: PracticeSession) {
     setAutoNext(undefined)
-    if (target.assessment) return
+    if (target.assessment || retryDelay > 0) return
     if (!practiceTopics(target).length) { chooseSession(); return }
     if (practiceTopics(target).every(t => t.prepared) && !practiceQuestionPlan(target).source) {
       updateSession(target.id, current => ({ ...current, sourcesExhausted: true }))
       return
     }
     if (!target.documents.every(doc => documents.some(available => studyDocumentKey(available) === studyDocumentKey(doc)))) {
-      setError('Open the library to continue this practice.'); return
+      setError(appError('TS-LIB-001').message); return
     }
     let prepared = target
     sourcePreview.dismiss()
@@ -353,7 +372,7 @@ export function PracticeScreen(props: Props) {
         questions: s.questions.map(q => q.id !== question.id || q.attempts.length ? q : { ...q, draft: answer,
           attempts: [...q.attempts, { id, answer, feedback, ...at, observationVersion: 1 as const,
             assistanceIds: help.map(e => e.id), assisted: help.length > 0 }] }) }) }))
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    } catch { setError(appError('TS-MODEL-006', { operation: 'grade' }).message) }
   }
   function chatAbout(item: PracticeQuestion, passage?: ChatSelectedPassage) {
     if (!session || locked) return
@@ -373,6 +392,8 @@ export function PracticeScreen(props: Props) {
     setError('')
     updateSession(session.id, current => ({ ...current, currentIndex: index }))
   }
+  const failure = error ? readAppFailure(error) : undefined
+  const retryDelay = useRetryDelay(failure?.retryAt)
   const selectedCount = documents.filter(item => selected.includes(studyDocumentKey(item))).length
   const scopeReady = catalog.status === 'ready' && selectedCount > 0 && selectedCount === scope.length
   useEffect(() => {
@@ -393,7 +414,7 @@ export function PracticeScreen(props: Props) {
     <section className="practice-main">
       <StudyHeader mode="practice" historyOpen={sidebarOpen} onHistoryToggle={() => setSidebarOpen(!sidebarOpen)}
         materialsOpen={materialsOpen} onMaterialsToggle={() => setMaterialsOpen(!materialsOpen)} count={scope.length}>
-        <ChatModelPicker models={models} selectedModel={model} selectedModelId={session ? session.modelId : state.draftModelId} disabled={Boolean(pending) || saving || Boolean(unsaved)}
+        <ChatModelPicker openRequest={modelPickerRequest} models={models} selectedModel={model} selectedModelId={session ? session.modelId : state.draftModelId} disabled={Boolean(pending) || saving || Boolean(unsaved)}
           onSelect={props.onSelectModel} onConnect={props.onConnectCloud} onManage={props.onManageModels} />
         {session && <button className="icon-button subtle" type="button" aria-label="Review progress" title="Review progress"
           aria-pressed={reviewOpen} disabled={Boolean(pending)} onClick={() => setReviewOpen(open => !open)}><ChartColumn size={18} aria-hidden="true" /></button>}
@@ -439,7 +460,7 @@ export function PracticeScreen(props: Props) {
             <div className="practice-quiz-next-actions">
             {question && !locked && <PracticeActions onChat={() => chatAbout(question)} />}
             {completed && session.currentIndex === session.questions.length - 1 ? null :
-              <button type="button" className="study-action-button" disabled={Boolean(pending) || saving || Boolean(unsaved) || !available || !scopeReady || Boolean(question && !question.attempts.length)}
+              <button type="button" className="study-action-button" disabled={Boolean(pending) || saving || Boolean(unsaved) || retryDelay > 0 || !available || !scopeReady || Boolean(question && !question.attempts.length)}
                 onClick={() => session.currentIndex + 1 < session.questions.length ? continueQuestion(session.currentIndex + 1) : generate(session)}>
                 {pending ? 'Preparing question…' : error || !question ? 'Retry question' : 'Next question'}<ArrowRight size={16} /></button>}
             </div>
@@ -447,13 +468,24 @@ export function PracticeScreen(props: Props) {
         </ConversationViewport>
       </> : <div className="practice-scroll"><PracticeTopicPicker isActive={isActive && !state.draftTopic} ready={scopeReady}
         disabled={!scopeReady || !available || saving || Boolean(unsaved)} scope={scope} materials={props.materials} sessions={state.sessions} masteryRecords={state.masteryRecords}
+        onChooseModel={() => openModelPicker(value => value + 1)} onLibrary={props.onOpenLibrary}
+        onDocuments={() => setMaterialsOpen(true)} onConnectModel={() => model?.engine === 'remote' ? props.onConnectCloud(model) : props.onManageModels()}
         onExtractTopics={props.onExtractTopics ? async () => { for (const id of new Set(scope.map(item => item.materialId))) await props.onExtractTopics!(id, model?.id) } : undefined} onChoose={start} onChooseTopics={(title, topics) => start({ title }, topics)} /></div>}
       <div className="practice-status">
-        {unsaved && <p role="alert">Changes have not been saved. <button type="button" disabled={saving} onClick={() => void persist(unsaved, current => current)}>Retry saving</button></p>}
-        {error && <p className="practice-error" role="alert">{error}</p>}
+        {unsaved && <RecoveryNotice failure={saveFailure(error)} actions={{ save: { label: 'Retry saving', run: () => persist(unsaved, current => current) } }}><p>Changes have not been saved. Keep this window open until saving succeeds.</p></RecoveryNotice>}
+        {error && !unsaved && (failure ? <RecoveryNotice failure={failure} actions={{
+          retry: { label: 'Try question again', run: () => { if (session) generate(session) } },
+          connect: { label: model?.engine === 'remote' ? 'Reconnect cloud model' : 'Open Ollama', run: async () => { if (model?.engine === 'remote') props.onConnectCloud(model); else await window.tokensmith?.openOllamaApp() } },
+          'choose-model': { label: 'Choose another practice model', run: () => openModelPicker(value => value + 1) },
+          topics: { label: 'Choose current topics', run: () => chooseSession() },
+          documents: { label: 'Change practice documents', run: () => { chooseSession(); reader.close(); sourcePreview.dismiss(); setMaterialsOpen(true) } },
+          library: { label: 'Open Libraries', run: props.onOpenLibrary },
+          save: failure.operation === 'export' ? { label: 'Retry exporting practice record', run: exportSession } : undefined,
+          quiz: { label: 'Choose another quiz file', run: () => quizFileInput.current?.click() }
+        }}>{failure.code === 'TS-PRACTICE-004' ? <p>{importReason}</p> : <p>Your documents and saved practice are still available. You do not need to upload them again.</p>}</RecoveryNotice> : <p className="practice-error" role="alert">{errorMessage(error)}</p>)}
         {!session && catalog.status === 'ready' && !scopeReady && <p className="practice-muted" role="status">{scope.length ? 'Selected documents are unavailable.' : 'No document selected.'}</p>}
-        {!session && !available && <p className="practice-muted" role="status">No model selected.</p>}
-        {session && !session.assessment && catalog.status === 'ready' && !scopeReady && <p className="practice-muted" role="status">Open the library to continue this practice.</p>}
+        {!session && !available && <div className="practice-muted" role="status"><p>No model selected.</p><button type="button" onClick={() => openModelPicker(value => value + 1)}>Select practice model</button></div>}
+        {session && !session.assessment && catalog.status === 'ready' && !scopeReady && <p className="practice-muted" role="status">Open the library to continue this practice. <button type="button" onClick={props.onOpenLibrary}>Open Libraries</button></p>}
         {session && !session.assessment && !available && <div className="practice-error" role="status"><p>This session's model is unavailable. Your questions and answers are saved.</p><button type="button" className="practice-button" onClick={props.onManageModels}>Manage models</button></div>}
         {completed && !reviewOpen && <section className="practice-complete-message" aria-labelledby="practice-complete-heading">
           <h2 id="practice-complete-heading">{topicComplete ? 'Practice complete' : 'No more questions for this topic'}</h2>
@@ -466,6 +498,7 @@ export function PracticeScreen(props: Props) {
       </div>
 
     </section>
+    <SourceRecovery reader={reader} onLibrary={props.onOpenLibrary} />
     {passage ? <SourcePane state={passage} open={materialsOpen} error={reader.error}
       loading={reader.loading} onMove={direction => { reader.close(); sourcePreview.move(direction) }} onClose={() => { sourcePreview.dismiss(); reader.close(); setMaterialsOpen(false) }}
       onDocuments={() => { sourcePreview.dismiss(); reader.close() }}

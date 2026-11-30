@@ -47,3 +47,14 @@ export function initializeStudyScopes(state: AppStateSnapshot, documents: StudyD
     conversations: state.conversations.map(chat => chat.documentScope === undefined ? { ...chat, documentScope: initial } : chat),
   }, initial)
 }
+
+/** Select the first imported library once it is ready, without changing an existing conversation. */
+export function selectInitialLibraryDocuments(state: AppStateSnapshot, documents: StudyDocument[]): AppStateSnapshot {
+  if (!state.pendingInitialLibraryId) return state
+  const chat = state.conversations.find(item => item.id === state.activeConversationId)
+  if (state.studyScope?.length || chat?.messages.length) return { ...state, pendingInitialLibraryId: undefined }
+  const ready = documents.filter(document => state.materials.some(material => material.id === document.materialId &&
+    material.collectionId === state.pendingInitialLibraryId && material.status === 'ready'))
+  if (!ready.length) return state
+  return { ...changeStudyScope(state, ready), pendingInitialLibraryId: undefined }
+}

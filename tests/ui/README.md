@@ -197,3 +197,25 @@ The native gate also runs `library-archive-check.mjs`: `.tokensmith` import/expo
 round trips through the real dialogs and IPC, cancellation, malformed-file cleanup,
 independent copy IDs, preserved original documents, and imported Details rendering.
 The fixture uses real SQLite indexes with deterministic embedding vectors.
+
+
+## Cloud-only first library and answer
+
+After building, run `node tests/ui/cloud-onboarding-check.mjs`. This is included in
+`test:setup:native`. It exercises both first-run Add documents and Libraries →
+Create New Library with no installed local models, real Markdown/PDF parsing,
+cloud embeddings, AI chunking, topics, and the first source-backed answer.
+The local provider fixture rejects a bad key, fails topic extraction once, and
+fails an answer once to verify recovery. It uses disposable profiles and fixtures;
+see [testing.md](../../docs/testing.md#cloud-onboarding-regressions) for details.
+
+`node tests/ui/pdf-recovery-check.mjs` extends the native gate with existing-library
+imports: corrupt, empty, encrypted, blank, and scanned PDFs; replacement/OCR retry;
+embedding failures; partial folders and failed updates; shared cloud-key removal
+and reconnection. Generated fixtures and the profile are removed after each run.
+It never downloads OCR models, installs Ollama, or calls a live cloud provider.
+
+For source-mapped desktop coverage, run `npm run test:coverage:ts` followed by
+`npm run test:coverage:desktop`. The report retains the unit/renderer subtotal and
+adds Electron main and cloud-journey renderer execution without counting
+overlapping source lines twice.

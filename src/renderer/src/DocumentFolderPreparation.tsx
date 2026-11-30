@@ -1,60 +1,87 @@
 import { FolderOpen, Plus, X } from 'lucide-react'
 import { libraryNameKey, uniqueLibraryName } from '@shared/library-name'
 import { useEffect, useId, useRef, useState } from 'react'
-import { defaultPreparation, type PreparationSettings } from '@shared/preparation'
+import { defaultPreparation, preparationGenerator, preparationSearchModel, type PreparationSettings } from '@shared/preparation'
 import type { PickMaterialFolderResult } from '@shared/engine'
+import { PreparationModels, type LibraryModelOptions } from './PreparationModels'
+import { classifyFailure, errorMessage } from '@shared/app-errors'
+import { RecoveryNotice } from './RecoveryNotice'
 import './library-workspace.css'
 
-export type PreparedFolder = PickMaterialFolderResult & { preparation?: PreparationSettings }
+export type PreparedFolder = PickMaterialFolderResult & { preparation?: PreparationSettings; embeddingModelId?: string }
 
 /** Folder selection is native; preparation choices stay together in the app. */
-export function useDocumentFolderPreparation() {
+export function useDocumentFolderPreparation(options: LibraryModelOptions = { models: [] }) {
   const confirmationHintId = useId()
   const [open, setOpen] = useState(false)
   const [existingNames, setExistingNames] = useState<string[]>([])
   const [choosing, setChoosing] = useState(false)
   const [error, setError] = useState('')
+  const [pickerFailed, setPickerFailed] = useState(false)
   const editedName = useRef(false)
   const [name, setName] = useState('')
   const [creatingLibrary, setCreatingLibrary] = useState(false)
   const [folder, setFolder] = useState<PickMaterialFolderResult>()
   const [settings, setSettings] = useState(defaultPreparation)
   const [modeChosen, setModeChosen] = useState(false)
+  const [embeddingId, setEmbeddingId] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const submit = useRef<((value: PreparedFolder) => Promise<void>) | undefined>(undefined)
+  const pending = useRef(false)
+  const selectionSequence = useRef(0)
   const resolve = useRef<((value: PreparedFolder) => void) | undefined>(undefined)
-  useEffect(() => () => { resolve.current?.({ canceled: true }) }, [])
-  async function pick(createLibrary = false, names: string[] = []): Promise<PreparedFolder> {
+  useEffect(() => () => { selectionSequence.current++; resolve.current?.({ canceled: true }) }, [])
+  async function pick(createLibrary = false, names: string[] = [], onConfirm?: (value: PreparedFolder) => Promise<void>): Promise<PreparedFolder> {
+    if (pending.current) return { canceled: true }
     const picked = createLibrary ? undefined : await window.tokensmith!.pickDocumentFolder()
     if (!createLibrary && (!picked?.path || picked.canceled)) return { canceled: true }
     resolve.current?.({ canceled: true })
     setCreatingLibrary(createLibrary); setExistingNames(names); setError(''); editedName.current = false
-    setName(picked?.title || ''); setSettings(defaultPreparation()); setModeChosen(false); setFolder(picked); setOpen(true)
+    selectionSequence.current++; submit.current = onConfirm
+    const generator = preparationGenerator(options.models, options.selectedModelId) ?? preparationGenerator(options.models)
+    setName(picked?.title || ''); setSettings({ ...defaultPreparation(), modelId: generator?.id }); setModeChosen(false); setFolder(picked); setOpen(true)
+    setEmbeddingId(options.selectedEmbeddingModelId || preparationSearchModel(options.models)?.id || '')
     return new Promise(done => { resolve.current = done })
   }
   async function chooseFolder() {
-    setChoosing(true); setError('')
+    const sequence = ++selectionSequence.current
+    setChoosing(true); setPickerFailed(false); setError('')
     try {
       const picked = await window.tokensmith!.pickDocumentFolder()
+      if (sequence !== selectionSequence.current) return
       if (picked.canceled || !picked.path) return
       setFolder(picked)
       if (!editedName.current) setName(creatingLibrary ? uniqueLibraryName(picked.title || 'Library', existingNames) : picked.title || 'Document Folder')
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not select the folder.') }
-    finally { setChoosing(false) }
+    } catch (reason) { if (sequence === selectionSequence.current) { setPickerFailed(true); setError(reason instanceof Error ? reason.message : 'Could not select the folder.') } }
+    finally { if (sequence === selectionSequence.current) setChoosing(false) }
   }
   const duplicate = creatingLibrary && existingNames.some(existing => libraryNameKey(existing) === libraryNameKey(name))
-  const canConfirm = Boolean(folder?.path && modeChosen && name.trim() && !duplicate && !choosing)
+  const canConfirm = Boolean(folder?.path && modeChosen && name.trim() && !duplicate && !choosing && !submitting)
   const confirmationHint = choosing ? 'Choosing documents…' : !folder?.path ? 'Choose a folder or file to continue.' : !name.trim() ? 'Enter a library name to continue.' : duplicate ? 'Choose a unique library name to continue.' : !modeChosen ? 'Choose a chunking mode to continue.' : ''
-  function finish(confirmed: boolean) {
+  async function finish(confirmed: boolean) {
+    if (pending.current) return
     if (confirmed && !canConfirm) return
-    resolve.current?.(confirmed && folder ? { ...folder, title: name.trim(), preparation: settings } : { canceled: true })
+    const value: PreparedFolder = confirmed && folder ? { ...folder, title: name.trim(), preparation: settings, embeddingModelId: embeddingId } : { canceled: true }
+    if (confirmed && submit.current) {
+      pending.current = true; setPickerFailed(false); setSubmitting(true); setError('')
+      try { await submit.current(value) }
+      catch (reason) { setError((reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')); return }
+      finally { pending.current = false; setSubmitting(false) }
+    }
+    selectionSequence.current++; setChoosing(false)
+    resolve.current?.(value)
     resolve.current = undefined; setFolder(undefined); setOpen(false)
   }
   const panel = open && <section className="folder-preparation" aria-label="Prepare document folder">
     <h2>{creatingLibrary ? 'Create New Library' : 'Add documents'}</h2>
+    <fieldset disabled={submitting} className="folder-preparation-fields">
     <div className="folder-preparation-source">
       <button type="button" className={`${folder?.path ? 'secondary-action' : 'primary-action'} folder-preparation-choose`} disabled={choosing} onClick={() => void chooseFolder()}><FolderOpen size={22} aria-hidden="true" />{choosing ? 'Choosing…' : 'Choose folder or file'}</button>
       {folder?.path && <p className="folder-preparation-selected-path">{folder.path}</p>}
     </div>
-    {error && <p className="inline-error" role="alert">{error}</p>}
+    {error && (pickerFailed ? <RecoveryNotice failure={classifyFailure(error, 'file')} actions={{
+      locate: { label: 'Choose another file or folder', run: chooseFolder }, retry: { label: 'Retry file selection', run: chooseFolder }
+    }} /> : <p className="inline-error" role="alert">{errorMessage(error)}</p>)}
     <label className="folder-preparation-name">Name<input value={name} maxLength={200} onChange={event => { editedName.current = true; setName(event.target.value) }} /></label>
     {duplicate && <p className="inline-error" role="alert">A library with this name already exists. Choose another name.</p>}
     <div className="folder-preparation-row"><strong>OCR</strong><div role="group" aria-label="OCR">
@@ -74,9 +101,12 @@ export function useDocumentFolderPreparation() {
         onClick={() => setSettings({ ...settings, extractTopics })}>{extractTopics ? 'Yes' : 'No'}</button>)}
     </div></div>
     <p className="library-hint">Markdown and text files never use OCR.</p>
+    <p className="library-hint">Basic chunking splits text without AI. LLM-Based Chunking uses your preparation model to group related passages. Scanned PDFs need OCR.</p>
+    <PreparationModels {...options} settings={settings} onSettings={setSettings} embeddingId={embeddingId} onEmbedding={setEmbeddingId} />
     {confirmationHint && <p id={confirmationHintId} className="folder-preparation-required" role="status">{confirmationHint}</p>}
-    <div className="folder-preparation-actions"><button type="button" className="secondary-action" onClick={() => finish(false)}><X size={16} aria-hidden="true" />Cancel</button>
-      <button type="button" className="primary-action" disabled={!canConfirm} aria-describedby={confirmationHint ? confirmationHintId : undefined} onClick={() => finish(true)}><Plus size={16} aria-hidden="true" />{creatingLibrary ? 'Create library' : 'Add documents'}</button></div>
+    <div className="folder-preparation-actions"><button type="button" className="secondary-action" onClick={() => void finish(false)}><X size={16} aria-hidden="true" />Cancel</button>
+      <button type="button" className="primary-action" disabled={!canConfirm} aria-describedby={confirmationHint ? confirmationHintId : undefined} onClick={() => void finish(true)}><Plus size={16} aria-hidden="true" />{submitting ? 'Saving…' : creatingLibrary ? 'Create library' : 'Add documents'}</button></div>
+    </fieldset>
   </section>
   return { pick, panel }
 }

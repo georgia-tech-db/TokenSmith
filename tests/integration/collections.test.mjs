@@ -22,9 +22,15 @@ const { loadSavedTopics } = requireTranspiledTs('src/shared/saved-topics.ts')
 let embeddings = 0
 let held, release
 const server = createServer(async (request, response) => {
+  if (request.url === '/v1/models/fixture' && request.method === 'GET') {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ id: 'fixture', max_input_tokens: 512 }))
+    return
+  }
   let text = ''; for await (const chunk of request) text += chunk
   const body = JSON.parse(text)
   assert.equal(request.url, '/v1/embeddings')
+  assert.ok(Buffer.byteLength(body.input, 'utf8') <= 480, 'Indexing must honor the discovered cloud embedding limit before sending text')
   embeddings++
   if (String(body.input).includes('hold-request')) { held?.(); await new Promise(resolve => { release = resolve }) }
   response.writeHead(200, { 'Content-Type': 'application/json' })

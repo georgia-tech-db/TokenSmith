@@ -1,11 +1,11 @@
-import type { CourseMaterial, LocalModel } from '@shared/app-state'
-import type { Collection } from '@shared/collections'
-import { collectionMaterialId } from '@shared/collections'
-import { preparationNeedsModel, preparationGenerator, type IndexMaterialOptions } from '@shared/preparation'
-import type { StudyDocument } from '@shared/study-scope'
+import { errorMessage } from '../../shared/app-errors'
+import type { CourseMaterial, LocalModel } from '../../shared/app-state'
+import type { Collection } from '../../shared/collections'
+import { collectionMaterialId } from '../../shared/collections'
+import { preparationNeedsModel, preparationGenerator, preparationSearchModel, type IndexMaterialOptions } from '../../shared/preparation'
+import type { StudyDocument } from '../../shared/study-scope'
 
-export const libraryError = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason))
-  .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+export const libraryError = errorMessage
 
 export interface DocumentImportTarget {
   collection?: Collection
@@ -18,8 +18,7 @@ export interface DocumentImportTarget {
   onStartMaterialIndexing: (id: string, path: string, model?: LocalModel, options?: IndexMaterialOptions) => void
 }
 export function librarySearchModel(target: Pick<DocumentImportTarget, 'models' | 'selectedEmbeddingModelId'>) {
-  const models = target.models.filter(m => (m.role === 'embedder' || m.role === 'both') && m.status === 'ready')
-  const model = models.find(m => m.id === target.selectedEmbeddingModelId) ?? models[0]
+  const model = preparationSearchModel(target.models, target.selectedEmbeddingModelId)
   if (!model) throw new Error('Add a search model in Models before adding documents.')
   return model
 }
@@ -28,7 +27,7 @@ export async function pickDocumentFolder(pick: () => Promise<import('./DocumentF
   if (picked.canceled || !picked.path || !picked.preparation) return []
   return [{ id: crypto.randomUUID(), title: picked.title || 'Document folder', path: picked.path,
     kind: picked.kind ?? 'folder', status: 'paused', detail: 'Ready to prepare', addedAt: new Date().toISOString(),
-    preparation: { ...picked.preparation } }]
+    preparation: { ...picked.preparation }, embeddingModelId: picked.embeddingModelId }]
 }
 export function addLibraryDocuments(picked: CourseMaterial[], target: DocumentImportTarget) {
   const paths = new Set([...target.materials.map(m => m.path), ...(target.documents ?? []).map(d => d.path)])
@@ -41,10 +40,11 @@ export function addLibraryDocuments(picked: CourseMaterial[], target: DocumentIm
     kind: item.kind, status: 'paused' as const, isActive: false, preparation: item.preparation, detail: 'Set up models to prepare this folder.' }))
   if (!items.length) throw new Error('These documents are already in this library.')
   target.onAddMaterials(items)
-  const embedder = target.models.find(m => m.id === target.selectedEmbeddingModelId && m.status === 'ready')
-    ?? target.models.find(m => (m.role === 'embedder' || m.role === 'both') && m.status === 'ready')
-  if (embedder) for (const item of items) {
-    const generator = preparationGenerator(target.models, undefined, target.selectedModelId, item.preparation?.ocr)
+  for (const item of items) {
+    const embedder = preparationSearchModel(target.models, item.embeddingModelId || target.selectedEmbeddingModelId)
+    if (!embedder) continue
+    const generator = item.preparation && preparationNeedsModel(item.preparation)
+      ? preparationGenerator(target.models, item.preparation.modelId, target.selectedModelId, item.preparation.ocr) : undefined
     if (!generator && item.preparation && preparationNeedsModel(item.preparation)) continue
     if (item.preparation) target.onStartMaterialIndexing(item.id, item.path!, embedder, {
       title: item.title, preparation: { ...item.preparation, modelId: generator?.id, modelName: generator?.name }, preparationModel: generator

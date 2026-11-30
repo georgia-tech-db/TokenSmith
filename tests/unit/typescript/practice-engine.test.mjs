@@ -118,7 +118,7 @@ test('remote practice keeps raw structured output and reports truncated completi
       assert.equal(body.temperature, 0.3)
       return { choices: [{ finish_reason, message: { content: raw } }] }
     }, () => runRemoteStudyEngine(request))
-    if (finish_reason === 'length') await assert.rejects(run(), /limit|complete|truncat/i)
+    if (finish_reason === 'length') await assert.rejects(run(), /TS-MODEL-007/)
     else assert.equal((await run()).text, raw)
     assert.equal(calls, 1)
   }

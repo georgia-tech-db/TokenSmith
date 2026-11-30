@@ -25,7 +25,11 @@ export interface CloudGeneratorInput extends CloudConnectionInput {
 }
 
 export type CloudErrorCode = 'credentials' | 'access' | 'quota' | 'rate_limit' | 'network' | 'model' | 'storage' | 'configuration'
-export interface CloudSetupError { code: CloudErrorCode; message: string }
+export const cloudSetupCodes = {
+  credentials: 'TS-CLOUD-001', access: 'TS-CLOUD-002', quota: 'TS-CLOUD-003', rate_limit: 'TS-CLOUD-004',
+  network: 'TS-CLOUD-005', storage: 'TS-CLOUD-006', configuration: 'TS-CLOUD-007', model: 'TS-MODEL-008'
+} as const satisfies Record<CloudErrorCode, import('./app-errors').AppErrorCode>
+export interface CloudSetupError { code: CloudErrorCode; message: string; failure?: import('./app-errors').AppFailure }
 export type CloudResult<T> = { ok: true; value: T } | { ok: false; error: CloudSetupError }
 export interface CloudConnectionStatus {
   connections: CloudConnection[]

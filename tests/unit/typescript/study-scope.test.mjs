@@ -71,3 +71,30 @@ test('practice discussion evidence is restricted to the selected collection/docu
   const stringId = { materialId: 'db', documentId: '1' }
   assert.deepEqual(sourcesInScope([stringId], [documents[0]]), [stringId])
 })
+
+const { selectInitialLibraryDocuments } = requireTranspiledTs('src/shared/study-scope.ts')
+const firstImport = { ...base, pendingInitialLibraryId: 'course', studyScope: [],
+  materials: [{ id: 'db', collectionId: 'course', status: 'ready' }],
+  conversations: [{ id: 'a', messages: [], documentScope: [] }], practice: { sessions: [] } }
+test('first library becomes the initial Chat and Practice scope exactly once', () => {
+  const next = selectInitialLibraryDocuments(firstImport, documents)
+  assert.deepEqual(next.studyScope, scopeRefs(documents.slice(0, 2)))
+  assert.equal(next.pendingInitialLibraryId, undefined)
+  assert.deepEqual(next.conversations[0].documentScope, next.studyScope)
+  assert.equal(selectInitialLibraryDocuments(next, documents), next)
+})
+for (const status of ['indexing', 'paused', 'needsReview']) test(`first import waits while preparation is ${status}`, () => {
+  const state = { ...firstImport, materials: [{ ...firstImport.materials[0], status }] }
+  assert.equal(selectInitialLibraryDocuments(state, documents), state)
+})
+test('pending first-library selection survives an empty catalog and never includes another library', () => {
+  assert.equal(selectInitialLibraryDocuments(firstImport, []), firstImport)
+  assert.deepEqual(selectInitialLibraryDocuments(firstImport, documents).studyScope, scopeRefs(documents.slice(0, 2)))
+})
+test('a user-selected scope or existing question is not replaced by a late import', () => {
+  for (const state of [{ ...firstImport, studyScope: [documents[2]] },
+    { ...firstImport, conversations: [{ id: 'a', messages: [{ role: 'user', text: 'Already asked' }], documentScope: [] }] }]) {
+    const next = selectInitialLibraryDocuments(state, documents)
+    assert.equal(next.pendingInitialLibraryId, undefined); assert.deepEqual(next.studyScope, state.studyScope)
+  }
+})

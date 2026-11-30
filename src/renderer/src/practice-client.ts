@@ -1,3 +1,4 @@
+import { readAppFailure } from '../../shared/app-errors'
 import type { ChatSource, CourseMaterial, LocalModel, TokenSmithSettings } from '@shared/app-state'
 import type { TokenSmithBridge } from '@shared/bridge'
 import type { PracticeQuestion, PracticeSession, PracticeTopic, PracticeMasteryRecord } from '@shared/practice'
@@ -8,6 +9,7 @@ import { practiceConceptKey } from '../../shared/practice-study'
 import { loadSavedTopics } from '../../shared/saved-topics'
 import { practiceMastery } from '../../shared/practice-mastery'
 import { practiceEvidence, practiceQuestionPlan, practiceTopics, practiceTopicKey, questionsForTopic } from '../../shared/practice-question-plan'
+import { practiceGenerationTimeoutMessage } from '../../shared/practice-errors'
 
 export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel, settings: TokenSmithSettings,
   retrieval?: { materials: CourseMaterial[]; embeddingModels: LocalModel[] }, history: PracticeSession[] = [], random: () => number = Math.random, masteryRecords: PracticeMasteryRecord[] = []) {
@@ -19,6 +21,11 @@ export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel
       applicationSettings: { ...settings.application, suggestionMode: 'off', explanationDepthEnabled: false },
       modelSettings: { ...session.modelSettings, systemMessage: '', reasoningMode: 'off', thinking: false,
         maxLength: Math.min(session.modelSettings.maxLength, 2048) }
+    }).catch(reason => {
+      if (readAppFailure(reason)) throw reason
+      const message = practiceGenerationTimeoutMessage(reason, model)
+      if (message) throw new Error(message, { cause: reason })
+      throw reason
     })
   }
   return {
