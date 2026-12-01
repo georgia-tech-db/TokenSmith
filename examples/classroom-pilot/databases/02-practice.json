@@ -1,0 +1,78 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "pilot-databases-02-practice",
+  "revision": "1",
+  "courseId": "pilot-databases",
+  "title": "B+ tree splits · Guided practice",
+  "hints": [
+    {
+      "id": "trace-state",
+      "prompt": "Which node receives a new separator first, and how much room does it have?",
+      "scaffold": "Write the parent’s separator count before and after the leaf splits. If another split occurs, repeat the check one level higher.",
+      "source": "Course convention for bottom-up insertion · one new separator enters the parent of a split node."
+    }
+  ],
+  "questions": [
+    {
+      "id": "full-root-with-room-below",
+      "text": "Use bottom-up B+ tree insertion with no sibling redistribution. A leaf splits. Its parent holds 3 of 4 separator keys. The root above that parent is full. What is the highest node that splits?",
+      "format": "multiple_choice",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "The root",
+          "hint": "trace-state"
+        },
+        {
+          "text": "The leaf"
+        },
+        {
+          "text": "The parent",
+          "hint": "trace-state"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "The new separator fills the parent’s fourth slot. The parent can hold four, so the full root receives nothing. Only the leaf splits.",
+      "concept": {
+        "id": "split-propagation",
+        "title": "B+ tree splits"
+      },
+      "references": [
+        "https://cs186berkeley.net/notes/note4/"
+      ]
+    },
+    {
+      "id": "space-at-root",
+      "text": "Use bottom-up B+ tree insertion with no sibling redistribution. A leaf splits under a parent with 4 of 4 separator keys. The root holds 3 of 4 separators. What is the highest node that splits?",
+      "format": "multiple_choice",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "The leaf",
+          "hint": "trace-state"
+        },
+        {
+          "text": "The root",
+          "hint": "trace-state"
+        },
+        {
+          "text": "The parent"
+        }
+      ],
+      "correctChoice": 2,
+      "explanation": "The parent briefly needs five slots and splits. Its separator takes the root from three to four. The root can hold four, so the split stops at the parent.",
+      "concept": {
+        "id": "split-propagation",
+        "title": "B+ tree splits"
+      },
+      "references": [
+        "https://cs186berkeley.net/notes/note4/"
+      ]
+    }
+  ]
+}

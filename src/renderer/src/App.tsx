@@ -1269,6 +1269,7 @@ export function App() {
       detail: 'Local PDF preparation, source-backed chat, and configured model runtimes.'
     }
   ])
+  const [practiceHasSaveRecovery, setPracticeHasSaveRecovery] = useState(false)
   const [saveProblem, setSaveProblem] = useState<AppFailure>()
   const [saveRevision, retrySave] = useState(0)
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'local' | 'error'>('loading')
@@ -2285,7 +2286,7 @@ export function App() {
 
   return (
     <main className="desktop-app">
-      {saveProblem && <div className="save-recovery"><RecoveryNotice disabled={saveStatus === 'saving'} failure={saveProblem} actions={{ save: { label: 'Retry saving', run: () => retrySave(n => n + 1) } }}>
+      {saveProblem && !(activeScreen === 'practice' && practiceHasSaveRecovery) && <div className="save-recovery"><RecoveryNotice disabled={saveStatus === 'saving'} failure={saveProblem} actions={{ save: { label: 'Retry saving', run: () => retrySave(n => n + 1) } }}>
         <p>Your latest changes are still in this window but have not been saved. Keep TokenSmith open until saving succeeds.{saveProblem.code === 'TS-APP-003' && ' Free some disk space, then retry.'}</p>
       </RecoveryNotice></div>}
       <aside className="rail" aria-label="Primary navigation">
@@ -2366,7 +2367,7 @@ export function App() {
         {hasLoadedState && activeScreen === 'practice' && <PracticeScreen isActive
           {...studyPanels} onViewLog={openLog}
           onExtractTopics={extractLibraryTopics}
-          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onChat={chatAboutPractice}
+          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onSaveRecoveryChange={setPracticeHasSaveRecovery} onChat={chatAboutPractice}
           materials={appState.materials} embeddingModels={embeddingModels}
           catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
           modelSettingsFor={id => modelSettingsFor(appState.settings, id)}

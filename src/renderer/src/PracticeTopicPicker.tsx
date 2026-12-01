@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronDown, ChevronRight, SendHorizonal } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronDown, ChevronRight, Upload } from 'lucide-react'
 import './study-buttons.css'
 import { classifyFailure } from '@shared/app-errors'
+import { PracticeTopicForm } from './PracticePacks'
+import type { PracticeFile } from '@shared/practice-file'
 import { RecoveryNotice } from './RecoveryNotice'
 import type { CourseMaterial } from '@shared/app-state'
 import type { PracticeMasteryRecord, PracticeSession, PracticeTopic } from '@shared/practice'
@@ -13,8 +15,9 @@ import { loadSavedTopics } from '../../shared/saved-topics'
 import { practiceTopicKey } from '@shared/practice-question-plan'
 import type { InventoryTopic } from '../../shared/topic-inventory'
 
-export function PracticeTopicPicker({ isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics, onChooseModel, onConnectModel, onLibrary, onDocuments }: {
+export function PracticeTopicPicker({ children, onChoosePrepared, onOpenFile, busy = false, isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics, onChooseModel, onConnectModel, onLibrary, onDocuments }: {
   isActive: boolean; ready: boolean; disabled: boolean; scope: StudyDocumentRef[]; materials: CourseMaterial[]
+  children?: ReactNode; busy?: boolean; onOpenFile?: () => void; onChoosePrepared?: (pack: PracticeFile) => void
   sessions: PracticeSession[]
   masteryRecords?: PracticeMasteryRecord[]
   onChooseModel?: () => void; onConnectModel?: () => void; onLibrary?: () => void; onDocuments?: () => void
@@ -26,7 +29,6 @@ export function PracticeTopicPicker({ isActive, ready, disabled, scope, material
   const [extractionFailed, setExtractionFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
-  const [text, setText] = useState('')
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [chapterId, setChapterId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -99,8 +101,10 @@ export function PracticeTopicPicker({ isActive, ready, disabled, scope, material
   const topicFailure = error ? classifyFailure(error, 'practice') : { code: 'TS-PRACTICE-002' as const }
   return <div className="practice-topic-picker">
     {chapter && <button className="practice-link practice-chapter-back" type="button" onClick={() => navigate(null)}><ArrowLeft size={16} aria-hidden="true" />All chapters</button>}
-    <h1 ref={heading} tabIndex={-1}>{chapter?.title ?? 'What would you like to practice?'}</h1>
-    {!chapter && <p className="practice-muted">Select a chapter to practice all its topics, or open it to choose individual topics.</p>}
+    <div className="practice-row practice-between"><h1 ref={heading} tabIndex={-1}>{chapter?.title ?? 'What would you like to practice?'}</h1>
+      {onOpenFile && <button type="button" className="study-action-button" disabled={busy} onClick={onOpenFile}><Upload size={16} aria-hidden="true" />Open practice file</button>}
+    </div>
+    {!chapter && chapters.length > 0 && <p className="practice-muted">Select a chapter to practice all its topics, or open it to choose individual topics.</p>}
     {chapterProgress && <div className="practice-chapter-progress">
       <div><MasteryMeter score={chapterProgress.score} label="Chapter progress" />
         <small className="practice-muted" title="Unassessed topics contribute zero to chapter progress.">{chapterProgress.assessed} of {chapterProgress.total} topics assessed</small></div>
@@ -175,12 +179,7 @@ export function PracticeTopicPicker({ isActive, ready, disabled, scope, material
       }} />
       {extracting && <p role="status">Extracting topics…</p>}
     </div>}
-    <form onSubmit={event => { event.preventDefault(); if (!disabled && text.trim()) onChoose({ title: text.trim() }) }}>
-      <label htmlFor="practice-topic">Your topic</label>
-      <div className="composer">
-        <input id="practice-topic" value={text} maxLength={300} onChange={event => setText(event.target.value)} placeholder="Type a topic to practice..." />
-        <button className="send-button" type="submit" disabled={disabled || !text.trim()} aria-label="Start practice" title="Start practice"><SendHorizonal size={21} aria-hidden="true" /></button>
-      </div>
-    </form>
+    <PracticeTopicForm sessions={sessions} disabled={disabled} busy={busy} onChoose={onChoose}
+      onChoosePrepared={chapter ? undefined : onChoosePrepared}>{children}</PracticeTopicForm>
   </div>
 }

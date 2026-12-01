@@ -192,3 +192,22 @@
 .practice-complete-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 
 .practice-topic-extraction { margin-bottom: 20px; }
+
+.practice-suggestions { margin: 14px 0; }
+.practice-suggestions summary { cursor: pointer; width: fit-content; }
+.practice-suggestions .practice-row { gap: 8px; margin: 10px 0; }
+.practice-suggestions button[aria-pressed="true"] { background: var(--green-soft); border-color: var(--green); }
+.practice-pack-response legend, .guided-reason { font-weight: 650; }
+.guided-editor select, .practice-pack-response textarea, .guided-editor textarea, .guided-editor input {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 9px; font: inherit;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+}
+.practice-pack-response fieldset, .guided-editor { border: 0; padding: 0; margin: 16px 0; }
+.practice-pack-response textarea, .guided-editor textarea { min-height: 70px; resize: vertical; }
+.guided-option { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin: 6px 0; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); cursor: pointer; }
+.guided-option:has(:checked) { border-color: var(--green); background: var(--green-soft); }
+.guided-reason, .guided-editor label { display: block; margin: 14px 0; }
+.guided-panel { padding: 16px; margin: 16px 0; border: 1px solid var(--library-outline); border-inline-start-width: 4px; border-radius: 8px; background: var(--panel); }
+.guided-panel h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.guided-panel p { margin: 6px 0 12px; }
+.guided-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }

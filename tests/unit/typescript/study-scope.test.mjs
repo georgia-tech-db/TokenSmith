@@ -58,6 +58,19 @@ test('restoring an older state detaches a practice session with a different docu
   assert.equal(initializeStudyScopes(next, documents), next)
 })
 
+test('an imported practice file resumes at the same question with a library open', () => {
+  const session = { id: 'file', assessment: { packId: 'logic' }, documents: [], currentIndex: 1 }
+  const restored = initializeStudyScopes({ ...base, practice: {
+    sessions: [session], activeSessionId: session.id
+  } }, documents)
+  assert.deepEqual(restored.studyScope, scopeRefs(documents.slice(0, 2)))
+  assert.equal(restored.practice.activeSessionId, session.id)
+  assert.equal(initializeStudyScopes(restored, documents), restored)
+  const changed = changeStudyScope(restored, [documents[2]])
+  assert.equal(changed.practice.activeSessionId, session.id)
+  assert.equal(changed.practice.sessions[0], session)
+})
+
 test('scope keys are order-independent and references contain no document content', () => {
   assert.equal(studyScopeKey(documents), studyScopeKey([...documents].reverse()))
   assert.deepEqual(scopeRefs([documents[0], documents[0]]), [{ materialId: 'db', documentId: 1 }])

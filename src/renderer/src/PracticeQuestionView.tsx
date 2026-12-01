@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react'
+import type { HintRule } from '@shared/practice-file'
 import { Database, PanelRightOpen } from 'lucide-react'
 import { practiceQuestionText, type PracticeTopic, type PracticeQuestion } from '@shared/practice'
 import { MessageText } from './MessageText'
 import { PracticeFeedbackView } from './PracticeFeedbackView'
 import { MessageAvatar } from './MessageAvatar'
 
-export function PracticeQuestionView({ question, index, active, busy, onShowSources, sourcesOpen, actions, choices }: {
-  question: PracticeQuestion; index: number; active: boolean; busy: boolean
+export function PracticeQuestionView({ question, index, total, context, hints, active, busy, onShowSources, sourcesOpen, actions, choices }: {
+  question: PracticeQuestion; index: number; total?: number; context?: string; active: boolean; busy: boolean
+  hints?: HintRule[]
   onShowSources?: () => void
   sourcesOpen: boolean
   actions?: ReactNode
@@ -14,10 +16,20 @@ export function PracticeQuestionView({ question, index, active, busy, onShowSour
 }) {
   return <section className={`practice-thread-question ${active ? 'is-active' : ''}`} data-question-id={question.id} tabIndex={-1} aria-label={`Practice question ${index + 1}`}>
     <div className="practice-question-messages">
-      <div className="practice-question-heading"><span>Question {index + 1}</span>{question.concept && <small>{question.concept.title}</small>}</div>
+      <div className="practice-question-heading"><span>Question {index + 1}{total && ` of ${total}`}</span>{(context || question.concept) && <small>{context ?? question.concept?.title}</small>}</div>
       <div data-chat-selectable data-chat-message-id={question.id}><MessageText text={practiceQuestionText(question)} /></div>
+      {question.format === 'multiple_choice' && question.attempts.slice(-1).map(attempt => {
+        const hint = hints?.find(rule => rule.id === attempt.hintShown)
+        const verdict = question.correctChoice === undefined ? 'Response recorded' : attempt.choice === question.correctChoice ? 'Correct prediction'
+          : hint ? attempt.level === 'scaffold' ? 'Work through this step' : 'A hint for your next attempt' : 'Incorrect prediction'
+        return <section key={attempt.id} className="guided-panel" role="status"><h2>{verdict}</h2>
+          {hint ? <><p>{attempt.level === 'scaffold' ? hint.scaffold : hint.prompt}</p>{attempt.level === 'scaffold' && <small>{hint.source}</small>}</>
+            : <PracticeFeedbackView feedback={attempt.feedback} />}
+          <details><summary>Your last response</summary><p>{attempt.answer}</p><p>{attempt.reasoning}</p></details>
+        </section>
+      })}
       {choices}
-      {question.attempts.map(attempt => <section key={attempt.id} className="practice-feedback practice-feedback-card" aria-label="Practice feedback">
+      {question.format !== 'multiple_choice' && question.attempts.map(attempt => <section key={attempt.id} className="practice-feedback practice-feedback-card" aria-label="Practice feedback">
         <p className="practice-submitted-answer">Your answer: <strong>{attempt.answer}</strong></p>
         {attempt.assisted && <p className="practice-muted">Answered with help · mastery unchanged</p>}
         <PracticeFeedbackView feedback={attempt.feedback} />

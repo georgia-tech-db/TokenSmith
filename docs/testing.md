@@ -19,6 +19,11 @@ embedding function. The exact model digest and Ollama version are pinned in
 of Ollama locally. A changed model tag fails validation instead of silently
 changing the benchmark.
 
+`npm test` also runs the [student twin](practice-studies.md#run-a-simulated-student-through-practice)
+through the desktop Practice screen. On headless Linux, use `xvfb-run -a npm test`.
+Run the twin alone with `npm run test:student-twin`. Pull request CI runs both
+learner profiles in the native desktop suite and collects their renderer coverage.
+
 ## Embedding Device Check
 
 With Ollama running and `nomic-embed-text:latest` installed:

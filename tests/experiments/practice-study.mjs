@@ -22,9 +22,9 @@ const key = [], packet = []
 for (const { s, q } of rows) {
   const reviewId = randomUUID()
   packet.push({ reviewId, question: q.text, criteria: q.rubric?.criteria.map(c => c.description) ?? [],
-    response: q.attempts[0]?.answer ?? null })
+    choices: q.choices, response: q.attempts[0]?.answer ?? null, reasoning: q.attempts[0]?.reasoning })
   key.push({ reviewId, sessionId: s.id, questionId: q.id, modelId: s.modelId, concept: q.concept,
-    item: q.item, correctAnswer: q.correctAnswer, referenceAnswer: q.referenceAnswer })
+    item: q.item, correctAnswer: q.correctAnswer, correctChoice: q.correctChoice, referenceAnswer: q.referenceAnswer })
 }
 write('review.json', packet); write('key.json', key)
 write('summary.json', { version: 1, sessions: data.sessions.length, questions: rows.length,
