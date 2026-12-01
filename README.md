@@ -15,14 +15,14 @@ Local models run through Ollama. You can also connect a cloud model with an API 
 
 ## Download
 
-[Latest release](https://github.com/georgia-tech-db/TokenSmith/releases/latest) | [Release notes for v0.1.17](https://github.com/georgia-tech-db/TokenSmith/releases/tag/v0.1.17)
+[Latest release](https://github.com/georgia-tech-db/TokenSmith/releases/latest) | [Release notes for v0.2.0](https://github.com/georgia-tech-db/TokenSmith/releases/tag/v0.2.0)
 
-| Platform | Download v0.1.17 |
+| Platform | Download v0.2.0 |
 | --- | --- |
-| macOS (Apple Silicon) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-mac-arm64.dmg) |
-| macOS (Intel, macOS 15+) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-mac-x64.dmg) |
-| Windows (x64) | [Portable ZIP](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-win-x64.zip) |
-| Linux (x64) | [AppImage](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-linux-x64.AppImage) or [Debian package](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/tokensmith_0.1.17_amd64.deb) |
+| macOS (Apple Silicon) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-mac-arm64.dmg) |
+| macOS (Intel, macOS 15+) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-mac-x64.dmg) |
+| Windows (x64) | [Portable ZIP](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-win-x64.zip) |
+| Linux (x64) | [AppImage](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-linux-x64.AppImage) · [Debian package](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/tokensmith_0.2.0_amd64.deb) · [Tarball](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-linux-x64.tar.gz) |
 
 ## Demo
 
