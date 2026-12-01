@@ -40,7 +40,7 @@ Assign one study code per consenting participant across waves. Remove names, dat
 
 ## Demonstrate how a staff correction travels
 
-Use the database guided file in a staff-only profile. Complete or leave a session, then find **B+ tree splits · Guided practice** under **Suggested topics**. Select **Topic details → Edit course hints**. Change the first hint from “Which node receives a new separator first, and how much room does it have?” to “Write the parent’s separator count after the leaf splits. What would have to happen for the root to receive a separator?” Enter “Prompt a local capacity check before reasoning about the root.” Save a revised file.
+In a copy of the database guided practice file, update the revision and change the first hint to “Write the parent’s separator count after the leaf splits. What would have to happen for the root to receive a separator?” Open the revised file in Practice.
 
 Reopen the revision, advance to the second problem and choose **The root**. The revised hint should appear on this different problem. Reopen the first session from history to inspect the earlier hint. The affected choices share the same hint ID. This demonstrates revision reuse for authored responses. A faculty reviewer still has to decide whether the change improves tutoring. The two hints are illustrative drafts. Freeze one approved version per cohort.
 

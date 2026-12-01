@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -20,14 +20,10 @@ try {
   const heading = name => page.getByRole('heading', { name, exact: true }).waitFor()
   const capture = async name => { if (output) await page.locator('.practice-frame').screenshot({ path: join(output, name + '.png') }) }
   const click = name => button(name).click()
-  const chooseTopic = async title => {
-    if (!await button(title).isVisible()) await page.getByText('Suggested topics', { exact: true }).click()
-    await click(title)
-    assert.equal(await page.getByLabel('Your topic', { exact: true }).inputValue(), title)
-  }
+  const openPracticeFile = path => page.getByLabel('Open practice file', { exact: true }).setInputFiles(path)
   const back = () => click('Choose topics')
   const practice = page.locator('.practice-frame')
-  const btree = 'When does a B+ tree split reach the root?'
+  const btreePath = 'examples/problem-packs/btree-splits.json'
   const submit = async (choice, explanation) => {
     await page.getByRole('radio', { name: choice, exact: true }).check()
     await page.getByLabel('Explain your reasoning').fill(explanation)
@@ -42,9 +38,10 @@ try {
   if (await closeDocuments.isVisible()) await closeDocuments.click()
   assert.equal(await button('Start pack').count(), 0)
   assert.equal(await button('Start practice').isDisabled(), true)
-  await chooseTopic(btree)
+  assert.equal(await page.getByText('Suggested topics', { exact: true }).count(), 0)
+  assert.equal(await button('Reasoning with map scales').count(), 0)
   await capture('practice-picker')
-  await click('Start practice')
+  await openPracticeFile(btreePath)
   await practice.getByRole('region', { name: 'Practice question 1', exact: true }).waitFor()
   await practice.getByRole('navigation', { name: 'Quiz navigation' }).waitFor()
   assert.equal(await practice.getByRole('button', { name: 'Toggle Documents' }).count(), 0)
@@ -54,19 +51,14 @@ try {
   await page.getByText('What changes in the parent when the leaf splits?', { exact: true }).waitFor()
   await capture('original-hint')
   await back()
-  await chooseTopic(btree)
-  await page.getByText('Topic details', { exact: true }).click()
-  await page.getByText('Edit course hints', { exact: true }).click()
+  assert.equal(await page.getByText('Edit course hints', { exact: true }).count(), 0)
   const revised = 'How many separator slots are free in the parent before the leaf splits?'
-  await page.getByLabel('First hint').fill(revised)
-  await page.getByLabel('Reason for correction').fill('Direct attention to spare parent capacity before predicting another split.')
   const packPath = join(temp, 'revised.json')
-  await interceptSave(packPath)
-  await click('Save revised practice file')
-  await page.getByText('Revision 2 · 3 questions · Works offline').waitFor()
-  if (output) await copyFile(packPath, join(output, 'btree-revision-2.json'))
-  // Exercise the distributed artifact, not just the editor’s in-memory copy.
-  await page.getByLabel('Open practice file', { exact: true }).setInputFiles(packPath)
+  const file = JSON.parse(await readFile(btreePath, 'utf8'))
+  file.revision = '2'
+  file.hints[0].prompt = revised
+  await writeFile(packPath, JSON.stringify(file))
+  await openPracticeFile(packPath)
   await submit('The leaf and the root', firstTry)
   await page.getByText(revised, { exact: true }).waitFor()
   await capture('revised-hint')
@@ -124,7 +116,7 @@ try {
   await history.getByRole('button', { name: /When does a B\+ tree split reach the root.*revision 1/ }).click()
   await page.getByText('What changes in the parent when the leaf splits?', { exact: true }).waitFor()
   await back()
-  await chooseTopic('Which cache accesses miss?'); await click('Start practice')
+  await openPracticeFile('examples/problem-packs/cache-mapping.json')
   await submit('Hit', 'The block was fetched earlier.')
   await page.getByText('Which cache set can hold each block?', { exact: true }).waitFor()
   await capture('cache-hint')

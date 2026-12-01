@@ -1,5 +1,6 @@
 import { appError } from '../../src/shared/app-errors'
 import React from 'react'
+import cachePracticeFile from '../../examples/problem-packs/cache-mapping.json'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
@@ -247,9 +248,9 @@ it('retries a course pack answer in Practice and keeps the selected library for 
   render(<App />)
   await act(async () => f.resolve([available]))
   const user = userEvent.setup()
-  await user.click(await screen.findByText('Suggested topics'))
-  await user.click(screen.getByRole('button', { name: 'Which cache accesses miss?' }))
-  await user.click(screen.getByRole('button', { name: 'Start practice' }))
+  const data = JSON.stringify(cachePracticeFile)
+  const file = Object.assign(new File([data], 'cache.json'), { text: async () => data })
+  await user.upload(await screen.findByLabelText('Open practice file', { selector: 'input' }), file)
   await user.click(await screen.findByRole('radio', { name: 'Miss' }))
   await user.type(screen.getByLabelText('Explain your reasoning'), 'Block two evicted block zero.')
   f.bridge.saveAppState.mockRejectedValue(appError('TS-APP-004'))
@@ -267,17 +268,16 @@ it('retries a course pack answer in Practice and keeps the selected library for 
   expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
 })
 
-it('uses the selected documents when a student types a topic with the same title as a suggestion', async () => {
+it('uses the selected documents when a student types a topic even when its title matches an example file', async () => {
   const f = fixture([valid])
   render(<App />)
   await act(async () => f.resolve([available]))
   const user = userEvent.setup()
   const title = 'Which cache accesses miss?'
-  await user.click(await screen.findByText('Suggested topics'))
-  await user.click(screen.getByRole('button', { name: title }))
-  const field = screen.getByLabelText('Your topic') as HTMLInputElement
-  expect(field.value).toBe(title)
-  await user.clear(field)
+  const field = await screen.findByLabelText('Your topic') as HTMLInputElement
+  expect(field.value).toBe('')
+  expect(screen.queryByText('Suggested topics')).toBeNull()
+  expect(screen.queryByText(title)).toBeNull()
   await user.type(field, title + '{Enter}')
   await waitFor(() => expect(f.state().practice.sessions[0].topic?.title).toBe(title))
   expect(f.state().practice.sessions[0].documents).toEqual([available])

@@ -504,7 +504,7 @@ export function PracticeScreen(props: Props) {
           </nav>
         </ConversationViewport>
       </> : <div className="practice-scroll"><PracticeTopicPicker isActive={isActive && !state.draftTopic} ready={scopeReady} busy={busy}
-        onChoosePrepared={startFile} onOpenFile={() => practiceFileInput.current?.click()}
+        onOpenFile={() => practiceFileInput.current?.click()}
         disabled={!scopeReady || !available || saving || Boolean(unsaved)} scope={scope} materials={props.materials} sessions={state.sessions} masteryRecords={state.masteryRecords}
         onChooseModel={() => openModelPicker(value => value + 1)} onLibrary={props.onOpenLibrary}
         onDocuments={() => setMaterialsOpen(true)} onConnectModel={() => model?.engine === 'remote' ? props.onConnectCloud(model) : props.onManageModels()}

@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Upload } from 'lucide-react'
 import './study-buttons.css'
 import { classifyFailure } from '@shared/app-errors'
-import { PracticeTopicForm } from './PracticePacks'
-import type { PracticeFile } from '@shared/practice-file'
 import { RecoveryNotice } from './RecoveryNotice'
 import type { CourseMaterial } from '@shared/app-state'
 import type { PracticeMasteryRecord, PracticeSession, PracticeTopic } from '@shared/practice'
@@ -15,9 +13,9 @@ import { loadSavedTopics } from '../../shared/saved-topics'
 import { practiceTopicKey } from '@shared/practice-question-plan'
 import type { InventoryTopic } from '../../shared/topic-inventory'
 
-export function PracticeTopicPicker({ children, onChoosePrepared, onOpenFile, busy = false, isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics, onChooseModel, onConnectModel, onLibrary, onDocuments }: {
+export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics, onChooseModel, onConnectModel, onLibrary, onDocuments }: {
   isActive: boolean; ready: boolean; disabled: boolean; scope: StudyDocumentRef[]; materials: CourseMaterial[]
-  children?: ReactNode; busy?: boolean; onOpenFile?: () => void; onChoosePrepared?: (pack: PracticeFile) => void
+  children?: ReactNode; busy?: boolean; onOpenFile?: () => void
   sessions: PracticeSession[]
   masteryRecords?: PracticeMasteryRecord[]
   onChooseModel?: () => void; onConnectModel?: () => void; onLibrary?: () => void; onDocuments?: () => void
@@ -25,6 +23,8 @@ export function PracticeTopicPicker({ children, onChoosePrepared, onOpenFile, bu
   onChoose: (topic: PracticeTopic) => void
   onChooseTopics: (title: string, topics: PracticeTopic[]) => void
 }) {
+  const [topicText, setTopicText] = useState('')
+  const canStart = !disabled && !busy && Boolean(topicText.trim())
   const [extracting, setExtracting] = useState(false)
   const [extractionFailed, setExtractionFailed] = useState(false)
   const [reload, setReload] = useState(0)
@@ -179,7 +179,17 @@ export function PracticeTopicPicker({ children, onChoosePrepared, onOpenFile, bu
       }} />
       {extracting && <p role="status">Extracting topics…</p>}
     </div>}
-    <PracticeTopicForm sessions={sessions} disabled={disabled} busy={busy} onChoose={onChoose}
-      onChoosePrepared={chapter ? undefined : onChoosePrepared}>{children}</PracticeTopicForm>
+    <form onSubmit={event => {
+      event.preventDefault()
+      if (canStart) onChoose({ title: topicText.trim() })
+    }}>
+      <label htmlFor="practice-topic">Your topic</label>
+      <div className="composer">
+        <input id="practice-topic" value={topicText} maxLength={300} onChange={event => setTopicText(event.target.value)}
+          placeholder="Type a topic to practice…" />
+        <button className="practice-button is-primary" type="submit" disabled={!canStart}>Start practice</button>
+      </div>
+    </form>
+    {children}
   </div>
 }
