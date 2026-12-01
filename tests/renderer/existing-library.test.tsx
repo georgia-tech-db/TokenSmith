@@ -53,7 +53,7 @@ it('adds a second document to the selected library without recreating or reindex
 it('duplicate selection keeps the form open and accepts a different file on retry', async () => {
   const f = fixture(); f.bridge.pickDocumentFolder.mockResolvedValueOnce({ canceled: false, path: material.path, title: 'Duplicate', kind: 'pdf' })
   render(<LibraryWorkspace {...f.props} />); const user = userEvent.setup(); const form = await add(user)
-  expect(await form.findByRole('alert')).toHaveProperty('textContent', 'These documents are already in this library.')
+  expect(await form.findByRole('alert')).toHaveProperty('textContent', 'Error code: TS-LIB-008 These documents are already in this library.')
   expect(f.props.onAddMaterials).not.toHaveBeenCalled(); expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
   await user.click(form.getByRole('button', { name: 'Choose folder or file' }))
   await user.click(form.getByRole('button', { name: 'Add documents' }))
@@ -434,4 +434,48 @@ it('offers a working model switch when Ollama cannot open', async () => {
   await user.click(screen.getByRole('button', { name: 'Resume with selected models' }))
   expect(f.props.onStartMaterialIndexing).toHaveBeenCalledExactlyOnceWith(failed.id, failed.path, search,
     expect.objectContaining({ preparationModel: cloud }))
+})
+
+it('checks each indexed document in an imported library and retries a failed check without importing again', async () => {
+  const localKey = 'ollama:nomic-embed-text'
+  const cloudKey = 'remote-openai:openai:imported'
+  const documents = [
+    { ...material, id: 'course/local', embeddingModel: localKey, embeddingModelName: 'Ollama nomic-embed-text' },
+    { ...material, id: 'course/cloud', title: 'Cloud notes', embeddingModel: cloudKey, embeddingModelName: 'Course search' },
+    { ...material, id: 'course/empty', chunkCount: 0, embeddingModel: 'unused-model' }
+  ]
+  const f = fixture({ collection: { ...collection, imported: true }, materials: documents, onModelConnected: vi.fn() })
+  const check = vi.fn()
+    .mockRejectedValueOnce(Error('Worker unavailable'))
+    .mockResolvedValue([{ key: localKey, id: 'student-local-profile', available: true },
+      { key: cloudKey, id: 'student-cloud-profile', available: false }])
+  Object.assign(f.bridge, { libraryEmbeddingModels: check })
+  const view = render(<LibraryWorkspace {...f.props} />)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Check again' }))
+  const warning = await screen.findByRole('alert')
+  expect(warning.textContent).toContain('TS-PREP-004')
+  expect(warning.textContent).toContain('Cloud notes')
+  expect(warning.textContent).toContain('Course search')
+  expect(screen.queryByText('Ollama nomic-embed-text')).toBeNull()
+  expect(screen.getAllByRole('button', { name: 'Reindex with another model' })).toHaveLength(1)
+  check.mockResolvedValue([{ key: localKey, id: 'student-local-profile', available: true },
+    { key: cloudKey, id: 'new-cloud-profile', available: true }])
+  view.rerender(<LibraryWorkspace {...f.props} models={[...f.props.models]} />)
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
+})
+
+it('offers reindexing for an older imported index with no recorded search model', async () => {
+  const f = fixture({ collection: { ...collection, imported: true }, materials: [{ ...material, embeddingModelId: undefined }] })
+  Object.assign(f.bridge, { libraryEmbeddingModels: vi.fn().mockResolvedValue([]) })
+  render(<LibraryWorkspace {...f.props} />)
+  expect((await screen.findByRole('alert')).textContent).toContain('the original search model')
+  expect(screen.queryByRole('button', { name: 'Install search model' })).toBeNull()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Reindex with another model' }))
+  expect((screen.getByRole('button', { name: 'Reindex with selected model' }) as HTMLButtonElement).disabled).toBe(true)
+  await user.selectOptions(screen.getByLabelText('Search model', { exact: true }), search.id)
+  await user.click(screen.getByRole('button', { name: 'Reindex with selected model' }))
+  expect(f.props.onStartMaterialIndexing).toHaveBeenCalledWith(material.id, material.path, search, expect.anything())
 })

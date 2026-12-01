@@ -187,7 +187,7 @@ it('cloud setup replaces an unavailable first-run default after a failed local d
   await user.click(await screen.findByRole('button', { name: 'Add documents' }))
   await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
   await user.click(screen.getByRole('button', { name: 'LLM-Based Chunking' }))
-  await user.click(screen.getByRole('button', { name: 'Connect cloud chat model' }))
+  await user.selectOptions(screen.getByLabelText('Preparation and chat model'), 'action:connect-cloud')
   const dialog = within(screen.getByRole('dialog'))
   await user.click(dialog.getByRole('button', { name: /Custom connection/ }))
   await user.type(dialog.getByLabelText('API address'), 'https://fixture.example/v1')

@@ -16,6 +16,12 @@ export interface OllamaModelInfo {
   }
 }
 
+// An untagged Ollama request resolves to :latest, never to an arbitrary installed tag.
+export function installedEmbeddingModel(models: OllamaModelInfo[], name: string) {
+  const canonical = (value: string) => value.toLowerCase().replace(/:latest$/, '')
+  return models.find(model => [model.name, model.model].some(value => value && canonical(value) === canonical(name)))
+}
+
 export interface OllamaStatus {
   baseUrl: string
   running: boolean

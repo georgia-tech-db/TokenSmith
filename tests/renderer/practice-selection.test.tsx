@@ -1,5 +1,6 @@
 import { appError } from '../../src/shared/app-errors'
 import React from 'react'
+import cachePracticeFile from '../../examples/problem-packs/cache-mapping.json'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
@@ -159,11 +160,10 @@ it('retains an answered practice question when saving fails, then saves that sam
  const save=f.bridge.saveAppState.getMockImplementation()!
  f.bridge.saveAppState.mockRejectedValue(appError('TS-APP-004'))
  await user.click(screen.getByRole('button',{name:'True'}))
- const notice=await screen.findByText('Changes have not been saved. Keep this window open until saving succeeds.')
+ await screen.findByText('Changes have not been saved. Keep this window open until saving succeeds.')
  expect(screen.getByText('Leaves use sunlight to make sugars.')).toBeTruthy()
  f.bridge.saveAppState.mockImplementation(save)
- const retry=notice.closest('.recovery-notice')!.querySelector('button')!
- await user.click(retry)
+ await user.click(screen.getByRole('button', { name: 'Retry saving' }))
  await waitFor(()=>expect(screen.queryByText('Changes have not been saved. Keep this window open until saving succeeds.')).toBeNull())
  expect(f.state().practice.sessions[0].questions[0].attempts).toHaveLength(1)
  expect(f.state().practice.sessions[0].questions[0].attempts[0].answer).toBe('True')
@@ -200,23 +200,86 @@ it('switches to a smaller model in the same practice session after a memory fail
   expect(f.state().practice.sessions[0].documents).toEqual([available])
 })
 
-it('reopens the quiz picker after invalid JSON and imports a corrected quiz without losing history', async () => {
+it('explains invalid practice files and reopens the picker without losing history', async () => {
   const f = fixture([valid]); render(<App />); await act(async () => f.resolve([available]))
   const user = userEvent.setup()
-  const input = await screen.findByLabelText('Import Quiz', { selector: 'input' }) as HTMLInputElement
+  const input = await screen.findByLabelText('Open practice file', { selector: 'input' }) as HTMLInputElement
   const file = (text: string) => Object.assign(new File([text], 'quiz.json', { type: 'application/json' }), { text: async () => text })
   await user.upload(input, file('private malformed content'))
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('TS-PRACTICE-004')
+  expect(alert.textContent).toContain('TS-PRACTICE-005')
+  expect(alert.textContent).toContain('valid JSON')
   expect(alert.textContent).not.toContain('private malformed')
   const pick = vi.spyOn(input, 'click')
-  await user.click(screen.getByRole('button', { name: 'Choose another quiz file' }))
+  await user.click(screen.getByRole('button', { name: 'Choose another practice file' }))
   expect(pick).toHaveBeenCalledOnce()
-  const corrected = { version: 1, id: 'quiz', revision: '1', courseId: 'course', title: 'Quiz',
-    items: [{ id: 'one', revision: '1', concept: { id: 'a', title: 'Biology' }, question: 'Leaves use sunlight.', format: 'true_false',
+  for (const [raw, reason] of [
+    [{ version: 1, items: [] }, 'tokensmith-practice'],
+    [{ format: 'tokensmith-problems', version: 1, problems: [] }, 'tokensmith-practice'],
+    [{ format: 'tokensmith-practice', version: 2, questions: [] }, 'file version 1'],
+    [{ format: 'tokensmith-practice', version: 1, questions: [{ format: 'essay' }] }, 'Question 1. Unsupported question format'],
+    [{ format: 'tokensmith-practice', version: 1, questions: [{ format: 'short_answer', feedback: 'immediate', id: 'q' }] }, 'Question 1. Enter text for “text”']
+  ] as const) {
+    await user.upload(input, file(JSON.stringify(raw)))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(reason))
+    expect(screen.getByRole('alert').textContent).toContain('TS-PRACTICE-005')
+    expect(f.state().practice.sessions).toHaveLength(1)
+  }
+  const unreadable = Object.assign(new File([''], 'unreadable.json', { type: 'application/json' }),
+    { text: async () => { throw Error('unavailable') } })
+  await user.upload(input, unreadable)
+  expect((await screen.findByRole('alert')).textContent).toContain('TS-PRACTICE-004')
+  await user.upload(input, new File([' '.repeat(2_000_001)], 'oversized.json', { type: 'application/json' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('2 MB'))
+  expect(screen.getByRole('alert').textContent).toContain('TS-PRACTICE-004')
+  const corrected = { format: 'tokensmith-practice', version: 1, id: 'quiz', revision: '1', courseId: 'course', title: 'Quiz',
+    questions: [{ id: 'one', feedback: 'on_completion', revision: '1', concept: { id: 'a', title: 'Biology' }, text: 'Leaves use sunlight.', format: 'true_false',
       correctAnswer: true, criteria: ['Light'], explanation: 'Leaves use solar energy.' }] }
   await user.upload(input, file(JSON.stringify(corrected)))
   await waitFor(() => expect(f.state().practice.sessions).toHaveLength(2))
   expect(f.state().practice.sessions[0].assessment.packId).toBe('quiz')
   expect(f.state().practice.sessions[1].id).toBe('saved')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('retries a course pack answer in Practice and keeps the selected library for the next session', async () => {
+  const f = fixture([valid])
+  const save = f.bridge.saveAppState.getMockImplementation()!
+  render(<App />)
+  await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  const data = JSON.stringify(cachePracticeFile)
+  const file = Object.assign(new File([data], 'cache.json'), { text: async () => data })
+  await user.upload(await screen.findByLabelText('Open practice file', { selector: 'input' }), file)
+  await user.click(await screen.findByRole('radio', { name: 'Miss' }))
+  await user.type(screen.getByLabelText('Explain your reasoning'), 'Block two evicted block zero.')
+  f.bridge.saveAppState.mockRejectedValue(appError('TS-APP-004'))
+  await user.click(screen.getByRole('button', { name: 'Submit response' }))
+  await screen.findByText('Changes have not been saved. Keep this window open until saving succeeds.')
+  expect((screen.getByRole('button', { name: 'Next question' }) as HTMLButtonElement).disabled).toBe(true)
+  f.bridge.saveAppState.mockImplementation(save)
+  await user.click(screen.getByRole('button', { name: 'Retry saving' }))
+  await user.click(screen.getByRole('button', { name: 'Next question' }))
+  await screen.findByRole('region', { name: 'Practice question 2' })
+  expect(f.state().practice.sessions[0].questions[0].attempts).toHaveLength(1)
+  await user.click(screen.getByRole('button', { name: 'Choose topics' }))
+  await screen.findByLabelText('Your topic')
+  expect(f.state().studyScope).toEqual([valid])
+  expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
+})
+
+it('uses the selected documents when a student types a topic even when its title matches an example file', async () => {
+  const f = fixture([valid])
+  render(<App />)
+  await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  const title = 'Which cache accesses miss?'
+  const field = await screen.findByLabelText('Your topic') as HTMLInputElement
+  expect(field.value).toBe('')
+  expect(screen.queryByText('Suggested topics')).toBeNull()
+  expect(screen.queryByText(title)).toBeNull()
+  await user.type(field, title + '{Enter}')
+  await waitFor(() => expect(f.state().practice.sessions[0].topic?.title).toBe(title))
+  expect(f.state().practice.sessions[0].documents).toEqual([available])
+  expect(f.state().practice.sessions[0].assessment).toBeUndefined()
 })

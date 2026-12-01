@@ -1,5 +1,6 @@
 import type { AppStateSnapshot, ChatSource } from './app-state'
 import type { EmbeddingOptions } from './embedding-settings'
+import type { PracticeSession } from './practice'
 
 export interface StudyDocumentRef { materialId: string; documentId: number }
 export interface StudyDocument extends StudyDocumentRef {
@@ -22,13 +23,17 @@ export function sourcesInScope(sources: ChatSource[], scope: StudyDocumentRef[])
     keys.has(studyDocumentKey({ materialId: source.materialId, documentId: Number(source.documentId) })))
 }
 
+function sessionUsesScope(session: PracticeSession, key: string) {
+  // Imported practice files supply their own questions and are independent of library selection.
+  return Boolean(session.assessment) || studyScopeKey(session.documents) === key
+}
+
 export function changeStudyScope(state: AppStateSnapshot, documents: StudyDocumentRef[]): AppStateSnapshot {
   const scope = scopeRefs(documents)
   const key = studyScopeKey(scope)
   const practice = state.practice
   const session = practice?.sessions.find(item => item.id === practice.activeSessionId)
-  // Saved exercises retain their original evidence; a different selection needs a new session.
-  const activeSessionId = session && studyScopeKey(session.documents) === key ? session.id : undefined
+  const activeSessionId = session && sessionUsesScope(session, key) ? session.id : undefined
   return { ...state, studyScope: scope,
     conversations: state.conversations.map(chat => chat.id === state.activeConversationId ? { ...chat, documentScope: scope } : chat),
     practice: practice ? { ...practice, draftScope: scope, activeSessionId,
@@ -42,7 +47,7 @@ export function initializeStudyScopes(state: AppStateSnapshot, documents: StudyD
   const session = state.practice?.sessions.find(item => item.id === state.practice?.activeSessionId)
   if (state.studyScope && state.conversations.every(chat => chat.documentScope !== undefined) &&
       (!state.practice || state.practice.draftScope !== undefined) &&
-      (!session || studyScopeKey(session.documents) === studyScopeKey(initial))) return state
+      (!session || sessionUsesScope(session, studyScopeKey(initial)))) return state
   return changeStudyScope({ ...state,
     conversations: state.conversations.map(chat => chat.documentScope === undefined ? { ...chat, documentScope: initial } : chat),
   }, initial)

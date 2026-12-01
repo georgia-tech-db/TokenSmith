@@ -1269,6 +1269,7 @@ export function App() {
       detail: 'Local PDF preparation, source-backed chat, and configured model runtimes.'
     }
   ])
+  const [practiceHasSaveRecovery, setPracticeHasSaveRecovery] = useState(false)
   const [saveProblem, setSaveProblem] = useState<AppFailure>()
   const [saveRevision, retrySave] = useState(0)
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'local' | 'error'>('loading')
@@ -1957,6 +1958,17 @@ export function App() {
     upsertModel(createOllamaEmbedderModel(modelName, baseUrl, modelInfo), true, null)
   }
 
+  function registerImportedSearchModel(name: string, url: string, info: OllamaModelInfo, key: string, configuredId?: string) {
+    const installed = createOllamaEmbedderModel(name, url, info)
+    updateAppState(current => {
+      const existing = current.models.find(model => model.id === configuredId)
+      // Another endpoint or a chat model can already use the same local profile ID.
+      const id = existing?.id ?? (current.models.some(model => model.id === key) ? createId('model') : key)
+      const model = { ...existing, ...installed, role: existing?.role ?? installed.role, id }
+      return { ...current, models: [model, ...current.models.filter(other => other.id !== id)] }
+    })
+  }
+
   async function latestOllamaModelInfo(modelName: string, baseUrl = defaultOllamaBaseUrl) {
     if (!window.tokensmith?.getOllamaStatus) {
       return undefined
@@ -2274,7 +2286,7 @@ export function App() {
 
   return (
     <main className="desktop-app">
-      {saveProblem && <div className="save-recovery"><RecoveryNotice disabled={saveStatus === 'saving'} failure={saveProblem} actions={{ save: { label: 'Retry saving', run: () => retrySave(n => n + 1) } }}>
+      {saveProblem && !(activeScreen === 'practice' && practiceHasSaveRecovery) && <div className="save-recovery"><RecoveryNotice disabled={saveStatus === 'saving'} failure={saveProblem} actions={{ save: { label: 'Retry saving', run: () => retrySave(n => n + 1) } }}>
         <p>Your latest changes are still in this window but have not been saved. Keep TokenSmith open until saving succeeds.{saveProblem.code === 'TS-APP-003' && ' Free some disk space, then retry.'}</p>
       </RecoveryNotice></div>}
       <aside className="rail" aria-label="Primary navigation">
@@ -2355,7 +2367,7 @@ export function App() {
         {hasLoadedState && activeScreen === 'practice' && <PracticeScreen isActive
           {...studyPanels} onViewLog={openLog}
           onExtractTopics={extractLibraryTopics}
-          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onChat={chatAboutPractice}
+          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onSaveRecoveryChange={setPracticeHasSaveRecovery} onChat={chatAboutPractice}
           materials={appState.materials} embeddingModels={embeddingModels}
           catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
           modelSettingsFor={id => modelSettingsFor(appState.settings, id)}
@@ -2365,6 +2377,7 @@ export function App() {
           readSource={readSourceDocument} SourceReader={SourceDocumentReader} progress={generation.api} />}
         {hasLoadedState && activeScreen === 'library' && (
           <LibraryScreen
+            onLocalSearchInstalled={registerImportedSearchModel}
             documents={studyCatalog.documents} documentsLoading={studyCatalog.status === 'loading'} documentsError={studyCatalog.error} onReloadDocuments={studyCatalog.reload}
             collections={collectionList} onCollectionsChange={refreshCollections} onUnloadCollection={unloadCollection} onDeleteLibrary={deleteLibrary}
             models={appState.models}
@@ -3541,11 +3554,10 @@ function ChatScreen({
           </button>
         </div>
         <div className="cloud-generator-entry chat-setup-connect">
-          <div><strong>Use cloud models without Ollama</strong><p>Add your documents to connect a chat model and a search model during library creation. No large model download is required.</p></div>
           {renderDocumentSetupAction()}
           <button type="button" className="secondary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button>
         </div>
-        <p className="library-hint">Prefer local models? Optional local setup:</p>
+        <p className="library-hint">Local model setup (optional)</p>
         <div className="chat-setup-steps">
           <div className="chat-setup-step">
             {renderSetupStepNumber(1, Boolean(ollamaStatus?.running))}

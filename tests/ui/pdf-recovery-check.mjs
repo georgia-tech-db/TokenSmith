@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
-import { cloudOnboardingServer, documentText } from '../helpers/cloud-onboarding-server.mjs'
+import { onboardingModelServer, documentText } from '../helpers/cloud-onboarding-server.mjs'
 import { startDesktopCoverage } from '../helpers/desktop-coverage.mjs'
 const { _electron: electron } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const require = createRequire(import.meta.url)
 const root = await realpath(await mkdtemp(join(tmpdir(), 'tokensmith-pdf-recovery-')))
-const provider = await cloudOnboardingServer()
+const provider = await onboardingModelServer()
 let application, page
 let finishCoverage = async () => {}
 function pdf(path, kind = 'valid') {
@@ -80,7 +80,9 @@ try {
   await form.getByRole('button', { name: 'Choose folder or file' }).click()
   await form.getByRole('button', { name: 'Basic Chunking' }).click()
   await form.getByRole('button', { name: 'Create library' }).click()
-  const initial = await stateWhen(s => s.materials.some(m => m.status === 'ready'))
+  // The first library is ready before its document selection is persisted.
+  const initial = await stateWhen(s => s.materials.some(m => m.path === originalPath && m.status === 'ready' &&
+    s.studyScope?.length === 1 && s.studyScope[0].materialId === m.id))
   const original = initial.materials[0]
   await page.getByRole('button', { name: 'View documents', exact: true }).click()
 
@@ -179,7 +181,7 @@ try {
   await stateWhen(s => s.materials.some(m => m.path === folder && m.status === 'ready'))
   console.log('PASS: partial folder import, repaired PDF, failed replacement, and recovery preserve published sources')
 
-  await page.getByRole('button', { name: 'Check chat connection', exact: true }).click()
+  await page.getByRole('button', { name: 'Reconnect chat and search', exact: true }).click()
   let dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Forget key', exact: true }).click()
   await dialog.getByText(/All 2 connected models/).waitFor()

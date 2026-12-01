@@ -34,6 +34,7 @@ function manifest(value: unknown): CollectionManifest {
   if (typeof m.id !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(m.id) || typeof m.name !== 'string' || !m.name.trim() || m.name.length > 200 ||
       typeof m.indexRevision !== 'string' || !m.indexRevision || m.indexRevision.length > 100) throw new Error('The library information is incomplete.')
   return { format: m.format, version: 1, id: m.id, name: m.name, indexRevision: m.indexRevision,
+    ...(m.imported === true ? { imported: true } : {}),
     ...(typeof m.sourceBasePath === 'string' ? { sourceBasePath: m.sourceBasePath } : {}) }
 }
 

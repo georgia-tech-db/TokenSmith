@@ -142,6 +142,11 @@ try{
   await page.getByRole('button', { name: 'All libraries', exact: true }).click()
   await page.getByRole('button', { name: 'Create New Library', exact: true }).click()
   const form = page.getByRole('region', { name: 'Prepare document folder' })
+  const missingSource = form.getByRole('status').filter({ hasText: 'Choose a folder or file to continue.' })
+  await missingSource.getByText('Error code: TS-LIB-008').waitFor()
+  assert.ok(await missingSource.evaluate(el => parseFloat(getComputedStyle(el).borderInlineStartWidth) >= 3))
+  await missingSource.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `tmp/library-ui/required-${theme}-${width}.png`, fullPage: true })
   await form.getByRole('button', { name: 'Choose folder or file', exact: true }).click()
   await form.getByRole('button', { name: 'Basic Chunking', exact: true }).click()
   const create = form.getByRole('button', { name: 'Create library', exact: true })
@@ -156,25 +161,12 @@ try{
   })
   assert.notEqual(styles.primary, styles.secondary, 'Create must be visually distinct from Cancel')
   assert.notEqual(styles.primary, styles.text, 'Create label must be readable')
-  const modelControls = await form.locator('.preparation-model-controls').evaluateAll(rows => rows.map(row => {
-   const select = row.querySelector('select')
-   const button = row.querySelector('.preparation-model-connect')
-   const style = getComputedStyle(button)
-   return { select: select.getBoundingClientRect().toJSON(), button: button.getBoundingClientRect().toJSON(),
-    background: style.backgroundColor, text: style.color }
-  }))
-  assert.equal(modelControls.length, 2)
-  assert.equal(modelControls[0].button.width, modelControls[1].button.width, 'Cloud buttons must have matching widths')
-  for (const row of modelControls) {
-   assert.equal(row.background, styles.primary, 'Cloud buttons must use the primary accent color')
-   assert.notEqual(row.background, row.text, 'Cloud labels must be readable')
-   if (width > 700) {
-    assert.ok(Math.abs(row.select.y - row.button.y) < 1, 'Cloud buttons must align with their dropdowns')
-    assert.equal(row.select.height, row.button.height, 'Cloud buttons and dropdowns must have matching heights')
-   } else {
-    assert.ok(row.button.y >= row.select.bottom, 'Cloud buttons must stack below their dropdowns on mobile')
-    assert.equal(row.select.width, row.button.width)
-   }
+  const selectors = form.getByRole('region', { name: 'Library models' }).getByRole('combobox')
+  assert.equal(await selectors.count(), 2)
+  for (const selector of await selectors.all()) {
+   assert.equal(await selector.locator('optgroup[label="Cloud models"] option').last().textContent(), 'Connect a cloud model…')
+   const box = await selector.boundingBox()
+   assert.ok(box.width > 0 && box.x >= 0 && box.x + box.width <= width)
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Library controls must fit the viewport')
   await page.screenshot({ path: `tmp/library-ui/create-${theme}-${width}.png`, fullPage: true })

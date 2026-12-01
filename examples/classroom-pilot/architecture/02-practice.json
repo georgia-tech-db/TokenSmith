@@ -1,0 +1,70 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "pilot-architecture-02-practice",
+  "revision": "1",
+  "courseId": "pilot-architecture",
+  "title": "Cache conflicts · Guided practice",
+  "hints": [
+    {
+      "id": "trace-state",
+      "prompt": "Which blocks compete for the line used by the final read?",
+      "scaffold": "Write the line beside each block number. Track the last block installed in the line the final read will inspect.",
+      "source": "Course convention for direct mapping · each line holds one block. A miss installs the requested block in its mapped line."
+    }
+  ],
+  "questions": [
+    {
+      "id": "two-lines-in-use",
+      "text": "Start with an empty, four-line direct-mapped cache. Each read names a block, and block n maps to line n modulo 4. Read blocks 2, 6, 3, 2. What happens on the final read?",
+      "format": "multiple_choice",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "Hit",
+          "hint": "trace-state"
+        },
+        {
+          "text": "Miss"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "It misses. Block 6 replaced block 2 in line 2. The read of block 3 affects line 3, leaving block 6 in line 2.",
+      "concept": {
+        "id": "cache-residency",
+        "title": "Cache conflicts"
+      },
+      "references": [
+        "https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html"
+      ]
+    },
+    {
+      "id": "reuse-without-conflict",
+      "text": "Start with an empty, four-line direct-mapped cache. Each read names a block, and block n maps to line n modulo 4. Read blocks 4, 1, 5, 4. What happens on the final read?",
+      "format": "multiple_choice",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "Hit"
+        },
+        {
+          "text": "Miss",
+          "hint": "trace-state"
+        }
+      ],
+      "correctChoice": 0,
+      "explanation": "It hits. Block 4 remains in line 0. Blocks 1 and 5 replace one another in line 1, so neither displaces block 4.",
+      "concept": {
+        "id": "cache-residency",
+        "title": "Cache conflicts"
+      },
+      "references": [
+        "https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html"
+      ]
+    }
+  ]
+}

@@ -1,9 +1,11 @@
 import type { ChatMessage, ChatSource, Conversation, ModelRuntimeSettings } from './app-state'
+import { restorePracticeSession } from './practice-saved-session'
+import type { PracticeFile, QuestionRules } from './practice-file'
 import type { StudyDocument, StudyDocumentRef } from './study-scope'
 import { migratedContextMode } from './model-context'
 
 export type StudyMode = 'chat' | 'practice'
-export type PracticeQuestionFormat = 'short_answer' | 'true_false'
+export type PracticeQuestionFormat = 'short_answer' | 'true_false' | 'multiple_choice'
 
 export interface PracticeRubric {
   objective: string
@@ -35,6 +37,10 @@ export interface PracticeAttempt {
   durationMs: number
   submittedAt?: string
   visibleMs?: number
+  choice?: number
+  reasoning?: string
+  hintShown?: string
+  level?: 'prompt' | 'scaffold'
   assistanceIds?: string[]
   observationVersion?: 1
   timingComplete?: boolean
@@ -51,7 +57,7 @@ export interface PracticeObservation {
   referenceId?: string
 }
 
-export interface PracticeQuestion {
+export interface PracticeQuestion extends QuestionRules {
   id: string
   text: string
   format?: PracticeQuestionFormat
@@ -64,7 +70,7 @@ export interface PracticeQuestion {
   rubric?: PracticeRubric
   referenceAnswer?: string
   concept?: PracticeConcept
-  item?: { id: string; version: string; keyVersion: string; origin: 'generated' | 'reviewed'; references?: string[] }
+  item?: { id: string; version: string; keyVersion: string; origin: 'generated' | 'imported' | 'reviewed'; references?: string[] }
   generationMs?: number
   masteryCheck?: { version: 1; conceptKey: string; verification?: 'none' }
 }
@@ -98,7 +104,7 @@ export interface PracticeSession {
   topic?: PracticeTopic
   topics?: PracticeTopic[]
   observations?: PracticeObservation[]
-  assessment?: { packId: string; version: string; completedAt?: string }
+  assessment?: Pick<PracticeFile, 'courseId' | 'hints'> & { packId: string; version: string; title?: string; completedAt?: string }
 }
 
 export interface PracticeState {
@@ -166,6 +172,7 @@ export function practiceFeedbackText(feedback: PracticeAnswerFeedback): string {
 export function practiceReviewLabel(question: PracticeQuestion): string {
   const attempt = question.attempts.at(-1)
   if (!attempt) return 'Not answered'
+  if (question.format === 'multiple_choice' && question.correctChoice !== undefined) return attempt.choice === question.correctChoice ? 'Correct' : 'Incorrect'
   if (typeof attempt.feedback === 'string') return attempt.feedback === 'Awaiting independent review.' ? 'Awaiting review' : 'Feedback saved'
   if (isTrueFalseFeedback(attempt.feedback)) return attempt.feedback.correct ? 'Correct' : 'Incorrect'
   if (attempt.feedback.verdict === 'needs_review') return 'Question needs review'
@@ -208,6 +215,7 @@ export function normalizePracticeState(value?: PracticeState): PracticeState {
   if (!value || !Array.isArray(value.sessions)) return emptyPracticeState()
   const sessions = value.sessions.filter(session => session && typeof session.id === 'string' &&
     Array.isArray(session.documents) && Array.isArray(session.questions) && session.modelSettings)
+    .map(restorePracticeSession)
     .map(session => {
       // Repair source-view flags written by the earlier preview implementation.
       // Keep genuine help and student responses; simply opening course text is not assistance.

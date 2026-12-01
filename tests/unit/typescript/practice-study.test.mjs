@@ -6,18 +6,19 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { requireTranspiledTs } from './ts-module-loader.mjs'
-const { parseAssessmentPack, assessmentSession, assessmentLocked, assessmentDisplayQuestion, exportPractice, practicePerformance } = requireTranspiledTs('src/shared/practice-study.ts')
+const { assessmentLocked, assessmentDisplayQuestion, exportPractice, practicePerformance } = requireTranspiledTs('src/shared/practice-study.ts')
+const { parsePracticeFile, practiceFileSession } = requireTranspiledTs('src/shared/practice-file.ts')
 const { normalizePracticeState } = requireTranspiledTs('src/shared/practice.ts')
 const { createStateWriter } = requireTranspiledTs('src/main/atomic-state.ts')
 const pack = JSON.parse(readFileSync('tests/fixtures/assessment-pack.json', 'utf8'))
-const session = () => assessmentSession(parseAssessmentPack(pack), 's', { contextLength: 8192, temperature: 0 }, '2026-11-04T00:00:00Z')
+const session = () => practiceFileSession(parsePracticeFile(pack), 's', { contextLength: 8192, temperature: 0 }, '2026-11-04T00:00:00Z')
 
 test('pack validation rejects duplicate IDs, bad keys, empty rubrics and unsupported versions', () => {
-  for (const change of [p => p.version = 2, p => p.items.push(p.items[0]), p => p.items[0].correctAnswer = 'false',
-    p => p.items[1].criteria = [], p => p.items[0].concept.id = '', p => p.items = []]) {
-    const p = structuredClone(pack); change(p); assert.throws(() => parseAssessmentPack(p))
+  for (const change of [p => p.version = 2, p => p.questions.push(p.questions[0]), p => p.questions[0].correctAnswer = 'false',
+    p => p.questions[1].criteria = [], p => p.questions[0].concept.id = '', p => p.questions = []]) {
+    const p = structuredClone(pack); change(p); assert.throws(() => parsePracticeFile(p))
   }
-  const p = parseAssessmentPack({ ...pack, apiKey: 'secret' }); assert.equal(p.apiKey, undefined)
+  const p = parsePracticeFile({ ...pack, apiKey: 'secret' }); assert.equal(p.apiKey, undefined)
 })
 test('assessment display excludes keys, criteria, hints, sources and recorded grades', () => {
   const s = session(), q = s.questions[0]
@@ -56,6 +57,16 @@ test('assistance weighting and corrections are replayable without mutating obser
   assert.ok(practicePerformance([a,b], 'assistance')[0].performance < .5)
   const corrected = practicePerformance([a,b], 'first_response', [{ sessionId: a.id, questionId: a.questions[0].id, keyVersion: '2', correct: true, reason: 'Reviewer correction' }])
   assert.equal(corrected[0].performance, 1); assert.equal(JSON.stringify([a,b]), before)
+})
+test('course-scoped multiple-choice questions count the first choice after completion', () => {
+  const s = answered('math', false)
+  const q = s.questions[0]
+  Object.assign(q, { format: 'multiple_choice', choices: [{ text: 'A' }, { text: 'B' }], correctChoice: 1 })
+  const attempt = { ...q.attempts[0], answer: 'A', choice: 0, feedback: 'Hint shown.' }
+  q.attempts = [attempt, { ...attempt, answer: 'B', choice: 1, assisted: true }]
+  assert.equal(practicePerformance(exportPractice([s]).sessions)[0].performance, 0)
+  delete s.assessment.completedAt
+  assert.deepEqual(practicePerformance(exportPractice([s]).sessions), [])
 })
 test('export excludes credentials and filesystem paths while retaining response and version provenance', () => {
   const s = answered('db', true); s.modelSettings.apiKey = 'SECRET'; s.documents = [{ materialId:'m',documentId:1,title:'Book',path:'/private/student' }]

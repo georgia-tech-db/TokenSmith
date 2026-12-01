@@ -5,6 +5,7 @@ import { defaultPreparation, preparationGenerator, preparationSearchModel, type 
 import type { PickMaterialFolderResult } from '@shared/engine'
 import { PreparationModels, type LibraryModelOptions } from './PreparationModels'
 import { classifyFailure, errorMessage } from '@shared/app-errors'
+import { ErrorMessageLine } from './ErrorMessageLine'
 import { RecoveryNotice } from './RecoveryNotice'
 import './library-workspace.css'
 
@@ -57,7 +58,7 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
   }
   const duplicate = creatingLibrary && existingNames.some(existing => libraryNameKey(existing) === libraryNameKey(name))
   const canConfirm = Boolean(folder?.path && modeChosen && name.trim() && !duplicate && !choosing && !submitting)
-  const confirmationHint = choosing ? 'Choosing documents…' : !folder?.path ? 'Choose a folder or file to continue.' : !name.trim() ? 'Enter a library name to continue.' : duplicate ? 'Choose a unique library name to continue.' : !modeChosen ? 'Choose a chunking mode to continue.' : ''
+  const confirmationHint = choosing ? 'Choosing documents…' : !folder?.path ? 'Choose a folder or file to continue.' : !name.trim() ? 'Enter a library name to continue.' : duplicate ? 'A library with this name already exists. Choose another name.' : !modeChosen ? 'Choose a chunking mode to continue.' : ''
   async function finish(confirmed: boolean) {
     if (pending.current) return
     if (confirmed && !canConfirm) return
@@ -72,6 +73,8 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
     resolve.current?.(value)
     resolve.current = undefined; setFolder(undefined); setOpen(false)
   }
+  const submitCode = error && !pickerFailed ? classifyFailure(error, 'library').code : undefined
+  const submitMessage = submitCode === 'TS-APP-003' ? 'Free up disk space, then try saving again.' : errorMessage(error)
   const panel = open && <section className="folder-preparation" aria-label="Prepare document folder">
     <h2>{creatingLibrary ? 'Create New Library' : 'Add documents'}</h2>
     <fieldset disabled={submitting} className="folder-preparation-fields">
@@ -79,11 +82,7 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
       <button type="button" className={`${folder?.path ? 'secondary-action' : 'primary-action'} folder-preparation-choose`} disabled={choosing} onClick={() => void chooseFolder()}><FolderOpen size={22} aria-hidden="true" />{choosing ? 'Choosing…' : 'Choose folder or file'}</button>
       {folder?.path && <p className="folder-preparation-selected-path">{folder.path}</p>}
     </div>
-    {error && (pickerFailed ? <RecoveryNotice failure={classifyFailure(error, 'file')} actions={{
-      locate: { label: 'Choose another file or folder', run: chooseFolder }, retry: { label: 'Retry file selection', run: chooseFolder }
-    }} /> : <p className="inline-error" role="alert">{errorMessage(error)}</p>)}
     <label className="folder-preparation-name">Name<input value={name} maxLength={200} onChange={event => { editedName.current = true; setName(event.target.value) }} /></label>
-    {duplicate && <p className="inline-error" role="alert">A library with this name already exists. Choose another name.</p>}
     <div className="folder-preparation-row"><strong>OCR</strong><div role="group" aria-label="OCR">
       <button type="button" className="secondary-action" aria-pressed={settings.ocr !== 'none'} onClick={() => setSettings({ ...settings, ocr: 'rapid' })}>Yes</button>
       <button type="button" className="secondary-action" aria-pressed={settings.ocr === 'none'} onClick={() => setSettings({ ...settings, ocr: 'none' })}>No</button>
@@ -100,12 +99,15 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
       {[true, false].map(extractTopics => <button key={String(extractTopics)} type="button" className="secondary-action" disabled={!modeChosen} aria-pressed={modeChosen && (settings.extractTopics !== false) === extractTopics}
         onClick={() => setSettings({ ...settings, extractTopics })}>{extractTopics ? 'Yes' : 'No'}</button>)}
     </div></div>
-    <p className="library-hint">Markdown and text files never use OCR.</p>
-    <p className="library-hint">Basic chunking splits text without AI. LLM-Based Chunking uses your preparation model to group related passages. Scanned PDFs need OCR.</p>
     <PreparationModels {...options} settings={settings} onSettings={setSettings} embeddingId={embeddingId} onEmbedding={setEmbeddingId} />
-    {confirmationHint && <p id={confirmationHintId} className="folder-preparation-required" role="status">{confirmationHint}</p>}
+    {error && (pickerFailed ? <RecoveryNotice failure={classifyFailure(error, 'file')} actions={{
+      locate: { label: 'Choose another file or folder', run: chooseFolder }, retry: { label: 'Retry file selection', run: chooseFolder }
+    }} /> : <p className="library-status-box" role="alert"><ErrorMessageLine code={submitCode ?? 'TS-APP-999'}>{submitMessage}</ErrorMessageLine></p>)}
+    {!error && confirmationHint && <p id={confirmationHintId} className="library-status-box" role={duplicate ? 'alert' : 'status'}>
+      {choosing ? confirmationHint : <ErrorMessageLine code="TS-LIB-008">{confirmationHint}</ErrorMessageLine>}
+    </p>}
     <div className="folder-preparation-actions"><button type="button" className="secondary-action" onClick={() => void finish(false)}><X size={16} aria-hidden="true" />Cancel</button>
-      <button type="button" className="primary-action" disabled={!canConfirm} aria-describedby={confirmationHint ? confirmationHintId : undefined} onClick={() => void finish(true)}><Plus size={16} aria-hidden="true" />{submitting ? 'Saving…' : creatingLibrary ? 'Create library' : 'Add documents'}</button></div>
+      <button type="button" className="primary-action" disabled={!canConfirm} aria-describedby={!error && confirmationHint ? confirmationHintId : undefined} onClick={() => void finish(true)}><Plus size={16} aria-hidden="true" />{submitting ? 'Saving…' : creatingLibrary ? 'Create library' : 'Add documents'}</button></div>
     </fieldset>
   </section>
   return { pick, panel }

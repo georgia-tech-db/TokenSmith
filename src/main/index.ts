@@ -1,3 +1,4 @@
+import { practiceRecordFilename } from '../shared/practice-file'
 import { appError, saveFailure } from '../shared/app-errors'
 import { randomUUID } from 'node:crypto'
 import { withModelLoadingProgress } from './engine/model-loading'
@@ -16,6 +17,7 @@ import {
   collections,
   exportLibraryWithPython,
   importLibraryWithPython,
+  libraryEmbeddingModels,
   cancelCollectionIndexing,
   locateCollectionFolder,
   cancelMaterialIndexingWithPython,
@@ -495,9 +497,10 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('state:load', () => loadAppState())
   ipcMain.handle('practice:export-record', async (_event, record: string) => {
-    const content = JSON.stringify(JSON.parse(record), null, 2)
-    const result = await dialog.showSaveDialog({ title: 'Export practice record',
-      defaultPath: 'tokensmith-practice.json', filters: [{ name: 'JSON', extensions: ['json'] }] })
+    const value = JSON.parse(record)
+    const content = JSON.stringify(value, null, 2)
+    const result = await dialog.showSaveDialog({ title: 'Save practice record',
+      defaultPath: practiceRecordFilename, filters: [{ name: 'JSON', extensions: ['json'] }] })
     if (result.canceled || !result.filePath) return false
     await writeFile(result.filePath, content, 'utf8')
     return true
@@ -673,7 +676,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('library:remove-material', (_event, materialId: string, materialPath?: string) =>
     removeMaterialWithPython(materialId, materialPath)
   )
-  ipcMain.handle('ollama:status', () => getOllamaStatus())
+  ipcMain.handle('libraries:embedding-models', (_event, models: LocalModel[]) => libraryEmbeddingModels(models))
+  ipcMain.handle('ollama:status', (_event, baseUrl?: string) => getOllamaStatus(baseUrl))
   ipcMain.handle('models:context-metadata', (_event, model: LocalModel) =>
     getModelContextMetadata(model.engine === 'remote' ? modelWithRememberedRemoteApiKey(model) : model)
   )
