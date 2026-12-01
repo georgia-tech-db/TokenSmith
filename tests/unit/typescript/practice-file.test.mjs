@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { requireTranspiledTs } from './ts-module-loader.mjs'
-const { parsePracticeFile, practiceFileSession, practiceFileFromSession, reviseHint, fileFeedback, answered } = requireTranspiledTs('src/shared/practice-file.ts')
+const { parsePracticeFile, practiceFileSession, fileFeedback, answered } = requireTranspiledTs('src/shared/practice-file.ts')
 const { normalizePracticeState } = requireTranspiledTs('src/shared/practice.ts')
 const { exportPractice, assessmentDisplayQuestion } = requireTranspiledTs('src/shared/practice-study.ts')
 const load = path => JSON.parse(readFileSync(path, 'utf8'))
@@ -10,7 +10,7 @@ const sample = id => load('examples/problem-packs/' + id + '.json')
 const sessionFor = file => practiceFileSession(parsePracticeFile(file), 'run', {}, '2026-01-01')
 
 for (const id of ['btree-splits', 'cache-mapping', 'map-scales']) {
-  test(id + ' shares question storage, repeat hints and versioned edits', () => {
+  test(id + ' shares question storage, repeat hints and imported provenance', () => {
     const file = parsePracticeFile(sample(id))
     const session = sessionFor(file), q = session.questions[0]
     const wrong = q.choices.findIndex((_, i) => i !== q.correctChoice)
@@ -22,15 +22,20 @@ for (const id of ['btree-splits', 'cache-mapping', 'map-scales']) {
     assert.equal(attempt(wrong).level, 'scaffold')
     q.attempts.push(attempt(q.correctChoice))
     assert.equal(answered(q), true)
-    const revised = reviseHint(file, { ...file.hints[0], prompt: 'Consider the limiting condition.' }, 'Clarify the first step')
-    assert.equal(revised.revision, '2')
-    assert.equal(revised.format, 'tokensmith-practice')
-    assert.deepEqual(revised.edits.at(-1), { revision: '2', hint: file.hints[0].id, reason: 'Clarify the first step' })
-    assert.throws(() => reviseHint(file, file.hints[0], 'Unchanged'))
+    assert.equal(q.item.origin, 'imported')
+    assert.equal(exportPractice([session]).sessions[0].questions[0].item.origin, 'imported')
     assert.throws(() => parsePracticeFile({ ...file, hints: [] }))
     assert.equal(session.assessment.hints[0].prompt, file.hints[0].prompt)
   })
 }
+
+test('opens a previously edited file with its supplied hint and drops editor metadata', () => {
+  const file = sample('map-scales')
+  const revision = sessionFor({ ...file, revision: '2', edits: [{ revision: '2', hint: file.hints[0].id, reason: 'Clarification' }] })
+  assert.equal(revision.assessment.version, '2')
+  assert.deepEqual(revision.assessment.hints, file.hints)
+  assert.equal(Object.hasOwn(revision.assessment, 'edits'), false)
+})
 
 test('one file mixes guided choices, independent binary questions and short answers and round-trips', () => {
   const quiz = load('tests/fixtures/assessment-pack.json')
@@ -38,8 +43,8 @@ test('one file mixes guided choices, independent binary questions and short answ
     questions: [sample('map-scales').questions[0], ...quiz.questions] })
   const s = sessionFor(file)
   assert.deepEqual(s.questions.map(q => q.format), ['multiple_choice', 'true_false', 'short_answer'])
-  const roundtrip = sessionFor(JSON.parse(JSON.stringify(practiceFileFromSession(s))))
-  assert.deepEqual(roundtrip, s)
+  const restored = normalizePracticeState(JSON.parse(JSON.stringify({ sessions: [s] })))
+  assert.deepEqual(restored.sessions[0].questions, s.questions.map(q => JSON.parse(JSON.stringify(q))))
   const q = s.questions[0]
   for (const [choice, level] of [[0,'prompt'],[2,'prompt'],[0,'scaffold']]) {
     const a = fileFeedback(q, q.choices[choice].text, choice)

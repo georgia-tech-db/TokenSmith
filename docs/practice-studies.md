@@ -128,4 +128,4 @@ To author another subject, copy a file from [examples/problem-packs](../examples
 
 To revise course hints, edit the practice file, update its revision, and distribute the revised file. Existing sessions retain the version they began with.
 
-On the results screen, **Export practice record** shows the exact JSON for the completed session before saving locally. It includes the pack ID and revision, choices, submission times, and hints shown. Written reasoning is opt-in. A classroom study would also need its own recruitment, consent and assessment procedures.
+When exporting a session with written explanations, **Preview exported data** shows the exact record before saving locally. It includes the pack ID and revision, choices, submission times, and hints shown. Written reasoning is opt-in. A classroom study would also need its own recruitment, consent and assessment procedures.

@@ -3952,16 +3952,8 @@ select:not([multiple]):not([size]) {
   .setup-delete-short { display: inline; }
 }
 
-.chat-setup-card .chat-setup-connect { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 42%, 390px); padding: 14px; gap: 12px; }
-.chat-setup-card .chat-setup-connect > button { width: 100%; }
-@media (max-width: 900px) {
-  .chat-setup-card .chat-setup-connect { grid-template-columns: 42px minmax(0, 1fr); }
-  .chat-setup-card .chat-setup-connect > div, .chat-setup-card .chat-setup-connect > button { grid-column: 2; }
-}
-@media (max-width: 650px) {
-  .chat-setup-card .chat-setup-connect { grid-template-columns: minmax(0, 1fr); }
-  .chat-setup-card .chat-setup-connect > div, .chat-setup-card .chat-setup-connect > button { grid-column: 1; }
-}
+.chat-setup-card .chat-setup-connect { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; }
+
 
 @container (max-width: 460px) {
   [aria-label="Delete Embedding Model"] .setup-delete-full { display: none; }

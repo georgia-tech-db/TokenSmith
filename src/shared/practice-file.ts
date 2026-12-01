@@ -17,14 +17,10 @@ export interface FileQuestion extends QuestionRules {
 }
 export interface PracticeFile {
   format: 'tokensmith-practice'; version: 1; id: string; title: string; revision: string; courseId?: string
-  questions: FileQuestion[]; hints?: HintRule[]; edits?: { revision: string; hint: string; reason: string }[]
+  questions: FileQuestion[]; hints?: HintRule[]
 }
 
-// Teaching files open in Practice. Student records are separate evaluation artifacts.
-export function practiceFilename(value: unknown): string {
-  return value && typeof value === 'object' && 'format' in value && value.format === 'tokensmith-practice'
-    ? 'tokensmith-practice.json' : 'tokensmith-practice-record.json'
-}
+export const practiceRecordFilename = 'tokensmith-practice-record.json'
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected an object in the practice file.')
@@ -95,41 +91,19 @@ export function parsePracticeFile(raw: unknown): PracticeFile {
     catch (error) { throw Error(`Question ${index + 1}. ${error instanceof Error ? error.message : 'Check the question fields.'}`) }
   })
   unique(questions)
-  const edits = list(file.edits ?? [], 'edits', 0, 1000).map(value => {
-    const e = object(value)
-    return { revision: text(e.revision, 'edit revision'), hint: text(e.hint, 'edited hint'), reason: text(e.reason, 'edit reason') }
-  })
   return { format: 'tokensmith-practice', version: 1, id: text(file.id, 'id'), title: text(file.title, 'title'), revision: text(file.revision, 'revision'), questions,
-    ...(courseId ? { courseId } : {}), ...(hints.length ? { hints } : {}), ...(edits.length ? { edits } : {}) }
+    ...(courseId ? { courseId } : {}), ...(hints.length ? { hints } : {}) }
 }
 
 export function practiceFileSession(file: PracticeFile, id: string, modelSettings: ModelRuntimeSettings, createdAt: string): PracticeSession {
   return { id, title: file.title, createdAt, modelId: '', modelSettings, documents: [], currentIndex: 0, observations: [],
-    assessment: { packId: file.id, version: file.revision, title: file.title, courseId: file.courseId, hints: file.hints, edits: file.edits },
+    assessment: { packId: file.id, version: file.revision, title: file.title, courseId: file.courseId, hints: file.hints },
     questions: file.questions.map(({ id: itemId, explanation, revision, concept, criteria, references, ...question }) => ({
       ...question, id: id + ':' + itemId, sources: [], draft: '', attempts: [], referenceAnswer: explanation,
-      item: { id: itemId, version: revision ?? file.revision, keyVersion: file.revision, origin: 'reviewed', references },
+      item: { id: itemId, version: revision ?? file.revision, keyVersion: file.revision, origin: 'imported', references },
       ...(concept ? { concept: { ...concept, courseId: file.courseId! } } : {}),
       ...(criteria ? { rubric: { objective: concept?.title ?? question.text, assumptions: [], criteria: criteria.map((description, n) => ({ id: 'c' + (n + 1), description, evidence: [] })) } } : {})
     })) }
-}
-
-export function practiceFileFromSession(session: PracticeSession): PracticeFile {
-  const file = session.assessment!
-  return { format: 'tokensmith-practice', version: 1, id: file.packId, title: file.title ?? session.title, revision: file.version,
-    courseId: file.courseId ?? session.questions.find(q => q.concept)?.concept?.courseId, hints: file.hints, edits: file.edits,
-    questions: session.questions.map(q => ({ id: q.item!.id, revision: q.item!.version, text: q.text, format: q.format!,
-      feedback: q.feedback ?? 'on_completion', explanation: q.referenceAnswer!, correctAnswer: q.correctAnswer, correctChoice: q.correctChoice,
-      choices: q.choices, retry: q.retry, requireReasoning: q.requireReasoning, references: q.item?.references,
-      criteria: q.rubric?.criteria.map(c => c.description), concept: q.concept && { id: q.concept.id, title: q.concept.title } })) }
-}
-
-export function reviseHint(file: PracticeFile, rule: HintRule, reason: string): PracticeFile {
-  const original = file.hints?.find(h => h.id === rule.id)
-  if (!original || (['prompt','scaffold','source'] as const).every(k => rule[k].trim() === original[k])) throw Error('Change the hint, worked step, or reference before saving.')
-  const revision = /^\d+$/.test(file.revision) ? String(BigInt(file.revision) + 1n) : file.revision + '.1'
-  return parsePracticeFile({ ...file, revision, hints: file.hints!.map(h => h.id === rule.id ? rule : h),
-    edits: [...(file.edits ?? []), { revision, hint: rule.id, reason }] })
 }
 
 export function correctResponse(q: PracticeQuestion, attempt: Pick<PracticeAttempt, 'choice' | 'answer'>) {

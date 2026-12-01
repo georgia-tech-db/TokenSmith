@@ -70,7 +70,7 @@ export interface PracticeQuestion extends QuestionRules {
   rubric?: PracticeRubric
   referenceAnswer?: string
   concept?: PracticeConcept
-  item?: { id: string; version: string; keyVersion: string; origin: 'generated' | 'reviewed'; references?: string[] }
+  item?: { id: string; version: string; keyVersion: string; origin: 'generated' | 'imported' | 'reviewed'; references?: string[] }
   generationMs?: number
   masteryCheck?: { version: 1; conceptKey: string; verification?: 'none' }
 }
@@ -104,7 +104,7 @@ export interface PracticeSession {
   topic?: PracticeTopic
   topics?: PracticeTopic[]
   observations?: PracticeObservation[]
-  assessment?: Pick<PracticeFile, 'courseId' | 'hints' | 'edits'> & { packId: string; version: string; title?: string; completedAt?: string }
+  assessment?: Pick<PracticeFile, 'courseId' | 'hints'> & { packId: string; version: string; title?: string; completedAt?: string }
 }
 
 export interface PracticeState {

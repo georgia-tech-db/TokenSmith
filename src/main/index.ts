@@ -1,4 +1,4 @@
-import { practiceFilename } from '../shared/practice-file'
+import { practiceRecordFilename } from '../shared/practice-file'
 import { appError, saveFailure } from '../shared/app-errors'
 import { randomUUID } from 'node:crypto'
 import { withModelLoadingProgress } from './engine/model-loading'
@@ -499,8 +499,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('practice:export-record', async (_event, record: string) => {
     const value = JSON.parse(record)
     const content = JSON.stringify(value, null, 2)
-    const result = await dialog.showSaveDialog({ title: 'Save practice file',
-      defaultPath: practiceFilename(value), filters: [{ name: 'JSON', extensions: ['json'] }] })
+    const result = await dialog.showSaveDialog({ title: 'Save practice record',
+      defaultPath: practiceRecordFilename, filters: [{ name: 'JSON', extensions: ['json'] }] })
     if (result.canceled || !result.filePath) return false
     await writeFile(result.filePath, content, 'utf8')
     return true

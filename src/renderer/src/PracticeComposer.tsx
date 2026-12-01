@@ -27,8 +27,8 @@ export function PracticeComposer({ question, busy, isActive, onCheck, assessment
       if (busy || choice === undefined || !question.choices || (question.requireReasoning && !reasoning.trim())) return
       onCheck(question.choices[choice].text, choice, reasoning || undefined)
       setChoice(undefined); setReasoning('')
-    }}><fieldset disabled={busy}><legend>Your prediction</legend>
-      {question.choices?.map((c, i) => <label className="guided-option" key={i}><input type="radio" name="prediction"
+    }}><fieldset disabled={busy}><legend>Your answer</legend>
+      {question.choices?.map((c, i) => <label className="guided-option" key={i}><input type="radio" name="answer-choice"
         checked={choice === i} onChange={() => setChoice(i)} />{c.text}</label>)}
       {question.requireReasoning && <label className="guided-reason">Explain your reasoning<textarea required maxLength={12000}
         value={reasoning} onChange={event => setReasoning(event.target.value)} /></label>}

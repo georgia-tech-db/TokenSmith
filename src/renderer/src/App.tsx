@@ -3554,11 +3554,10 @@ function ChatScreen({
           </button>
         </div>
         <div className="cloud-generator-entry chat-setup-connect">
-          <div><strong>Use cloud models without Ollama</strong><p>Add your documents to connect a chat model and a search model during library creation. No large model download is required.</p></div>
           {renderDocumentSetupAction()}
           <button type="button" className="secondary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button>
         </div>
-        <p className="library-hint">Prefer local models? Optional local setup:</p>
+        <p className="library-hint">Local model setup (optional)</p>
         <div className="chat-setup-steps">
           <div className="chat-setup-step">
             {renderSetupStepNumber(1, Boolean(ollamaStatus?.running))}

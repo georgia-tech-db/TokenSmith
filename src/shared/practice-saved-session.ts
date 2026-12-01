@@ -6,7 +6,6 @@ import type { PracticeSession } from './practice'
 
 interface SavedGuidedRun {
   pack: { id: string; revision: number; title: string; hints: PracticeFile['hints']
-    edits: { revision: number; hint: string; reason: string }[]
     problems: { id: string; prompt: string; explanation: string; phase: string; choices: { text: string; hint?: string }[]; correct: number }[] }
   attempts: { problem: string; choice: number; reasoning: string; at: string; helpReceived: boolean; hintShown?: string; level?: 'prompt' | 'scaffold' }[]
 }
@@ -16,7 +15,7 @@ export function restorePracticeSession(saved: PracticeSession & { guided?: Saved
   const { guided, ...session } = saved
   const { pack, attempts } = guided
   const file: PracticeFile = { format: 'tokensmith-practice', version: 1, id: pack.id, revision: String(pack.revision), title: pack.title,
-    hints: pack.hints, edits: pack.edits.map(e => ({ ...e, revision: String(e.revision) })),
+    hints: pack.hints,
     questions: pack.problems.map(p => ({ id: p.id, text: p.prompt, explanation: p.explanation, format: 'multiple_choice',
       choices: p.choices, correctChoice: p.correct, feedback: p.phase === 'practice' ? 'immediate' : 'on_completion',
       retry: p.phase === 'practice', requireReasoning: true })) }

@@ -469,7 +469,7 @@ export function PracticeScreen(props: Props) {
             const result = mastery.get(practiceTopicKey(topic))
             return <details key={practiceTopicKey(topic)}><summary><span>{topic.title}</span><MasteryMeter compact score={result?.score ?? null} /></summary><TopicMasteryDetails result={result} /></details>
           })}</div>}
-          <p>{session.questions.filter(item => item.attempts.length).length} of {session.questions.length} questions reviewed</p>
+          <p>{session.questions.filter(item => item.attempts.length).length} of {session.questions.length} questions answered</p>
           {session.questions.map((item, index) => <details className="practice-recap-question" key={item.id}>
             <summary><span>{item.concept && <small className="practice-question-topic">{item.concept.title}</small>}{practiceQuestionText(item)}</span><span className="practice-muted">{practiceReviewLabel(item)}</span></summary>
             {!locked && item.rubric && <p className="practice-muted">{item.rubric.objective}</p>}
@@ -483,7 +483,7 @@ export function PracticeScreen(props: Props) {
           canQuote={!fixedQuestions && !pending && !locked} onQuote={quote}>
           {session.topic?.question && session.topic.answer && <PracticeTopicView topic={session.topic} />}
           {displayQuestion && <PracticeQuestionView question={displayQuestion}
-            total={fixedQuestions ? questionCount : undefined} context={fixedQuestions ? (locked ? 'Independent problem' : question?.retry ? 'Guided practice' : undefined) : undefined}
+            total={fixedQuestions ? questionCount : undefined}
             hints={session.assessment?.hints} index={session.currentIndex} active
             busy={Boolean(pending)} sourcesOpen={materialsOpen}
             onShowSources={question && canShowSources(question) ? () => { sourcePreview.dismiss(); setMaterialsOpen(true) } : undefined}
