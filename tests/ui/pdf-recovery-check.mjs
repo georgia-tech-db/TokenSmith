@@ -80,7 +80,9 @@ try {
   await form.getByRole('button', { name: 'Choose folder or file' }).click()
   await form.getByRole('button', { name: 'Basic Chunking' }).click()
   await form.getByRole('button', { name: 'Create library' }).click()
-  const initial = await stateWhen(s => s.materials.some(m => m.status === 'ready'))
+  // The first library is ready before its document selection is persisted.
+  const initial = await stateWhen(s => s.materials.some(m => m.path === originalPath && m.status === 'ready' &&
+    s.studyScope?.length === 1 && s.studyScope[0].materialId === m.id))
   const original = initial.materials[0]
   await page.getByRole('button', { name: 'View documents', exact: true }).click()
 
