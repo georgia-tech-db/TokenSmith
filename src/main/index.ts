@@ -36,6 +36,8 @@ import { getModelContextMetadata } from './engine/model-context-metadata'
 import { CloudGeneratorService, cloudResult } from './engine/cloud-generator-service'
 import { remoteGeneratorFetch, setRemoteGeneratorTransport } from './engine/remote-generator-network'
 import type { CloudConnectionInput, CloudGeneratorInput } from '../shared/cloud-generators'
+import type { EdSyncRequest } from '../shared/ed-discussion'
+import { getEdSyncInfo, syncEdDiscussion } from './ed/ed-service'
 import {
   cancelOllamaPullModel,
   deleteOllamaModel,
@@ -666,6 +668,22 @@ app.whenReady().then(async () => {
   ipcMain.handle('library:extract-topics', (_event, materialId: string, model?: LocalModel) =>
     bookPreparation.run(materialId, '', undefined, { preparationModel: model }, true))
   ipcMain.handle('library:list-materials', () => listIndexedMaterialsWithPython())
+  ipcMain.handle('library:sync-ed-discussion', async (_event, request: EdSyncRequest) => {
+    const collection = collections().get(request.collectionId)
+    return syncEdDiscussion(
+      request,
+      collection.path,
+      { userDataPath: app.getPath('userData'), secretStorage: safeStorage },
+      progress => {
+        for (const window of BrowserWindow.getAllWindows()) {
+          window.webContents.send('library:ed-sync-progress', progress)
+        }
+      }
+    )
+  })
+  ipcMain.handle('library:get-ed-sync-info', (_event, materialPath: string) =>
+    getEdSyncInfo(materialPath, { userDataPath: app.getPath('userData'), secretStorage: safeStorage })
+  )
   ipcMain.handle('library:set-material-enabled', (_event, materialId: string, isActive: boolean) =>
     setMaterialEnabledWithPython(materialId, isActive)
   )

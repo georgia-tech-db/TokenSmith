@@ -27,6 +27,7 @@ import type {
   TokenSmithLogFile
 } from './engine'
 import type { CleaningProfileId, CleaningRuleId } from './cleaning'
+import type { EdSyncInfo, EdSyncProgress, EdSyncRequest, EdSyncResult } from './ed-discussion'
 import type { DeviceCapabilities } from './device-capabilities'
 import type { CloudConnectionInput, CloudConnectionStatus, CloudGeneratorInput, CloudResult, ForgottenCloudConnections } from './cloud-generators'
 import type {
@@ -93,6 +94,9 @@ export interface TokenSmithBridge {
   preparationReport: (path: string, documentPath?: string, materialId?: string) => Promise<PreparationReport>
   onMaterialIndexProgress: (callback: (progress: MaterialIndexProgress) => void) => () => void
   listMaterials: () => Promise<CourseMaterial[]>
+  syncEdDiscussion: (request: EdSyncRequest) => Promise<EdSyncResult>
+  getEdSyncInfo: (materialPath: string) => Promise<EdSyncInfo | null>
+  onEdSyncProgress: (callback: (progress: EdSyncProgress) => void) => () => void
   setMaterialEnabled: (materialId: string, isActive: boolean) => Promise<void>
   removeMaterial: (materialId: string, materialPath?: string) => Promise<void>
   getOllamaStatus: () => Promise<OllamaStatus>

@@ -113,6 +113,23 @@ const tokenSmithBridge: TokenSmithBridge = {
     ipcRenderer.invoke('library:list-materials') as Promise<
       Awaited<ReturnType<TokenSmithBridge['listMaterials']>>
     >,
+  syncEdDiscussion: (request) =>
+    ipcRenderer.invoke('library:sync-ed-discussion', request) as Promise<
+      Awaited<ReturnType<TokenSmithBridge['syncEdDiscussion']>>
+    >,
+  getEdSyncInfo: (materialPath) =>
+    ipcRenderer.invoke('library:get-ed-sync-info', materialPath) as Promise<
+      Awaited<ReturnType<TokenSmithBridge['getEdSyncInfo']>>
+    >,
+  onEdSyncProgress: (callback) => {
+    const listener = (_event: IpcRendererEvent, progress: Parameters<typeof callback>[0]) => {
+      callback(progress)
+    }
+    ipcRenderer.on('library:ed-sync-progress', listener)
+    return () => {
+      ipcRenderer.off('library:ed-sync-progress', listener)
+    }
+  },
   setMaterialEnabled: (materialId, isActive) =>
     ipcRenderer.invoke('library:set-material-enabled', materialId, isActive) as Promise<
       Awaited<ReturnType<TokenSmithBridge['setMaterialEnabled']>>

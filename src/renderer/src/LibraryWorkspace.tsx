@@ -3,7 +3,7 @@ import { PreparationProgressText } from './PreparationProgressText'
 import { useDocumentFolderPreparation } from './DocumentFolderPreparation'
 import type { Collection } from '@shared/collections'
 import { useEffect, useState } from 'react'
-import { ArrowLeft, FileText, Pause, Play, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react'
+import { ArrowLeft, FileText, MessageSquareText, Pause, Play, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -13,6 +13,8 @@ import { preparationNeedsModel, isGemmaModel, preparationGenerator, defaultPrepa
 import { collectionDocumentSources } from './source-navigation'
 import './library-workspace.css'
 import type { StudyDocument } from '@shared/study-scope'
+import type { EdSyncInfo } from '@shared/ed-discussion'
+import { useEdDiscussionImport } from './EdDiscussionImport'
 import { addLibraryDocuments, libraryError, pickDocumentFolder } from './library-documents'
 
 interface Props {
@@ -45,6 +47,8 @@ export function LibraryWorkspace(props: Props) {
   const generators = models.filter(m => m.role !== 'embedder' && m.status === 'ready')
   const embedders = models.filter(m => (m.role === 'embedder' || m.role === 'both') && m.status === 'ready')
   const folderPreparation = useDocumentFolderPreparation()
+  const edImport = useEdDiscussionImport(props)
+  const [edSyncInfoByPath, setEdSyncInfoByPath] = useState<Record<string, EdSyncInfo>>({})
   const [adding, setAdding] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = materials.find(m => m.id === selectedId)
@@ -63,6 +67,21 @@ export function LibraryWorkspace(props: Props) {
   const document = report?.documents.find(d => d.path === documentPath)
   const documents = props.documents ?? []
   const pending = materials.filter(item => !documents.some(d => d.materialId === item.id))
+
+  useEffect(() => {
+    if (!window.tokensmith?.getEdSyncInfo) return
+    let cancelled = false
+    const paths = [...new Set(materials.map(m => m.path).filter((p): p is string => Boolean(p)))]
+    void Promise.all(paths.map(async path => [path, await window.tokensmith!.getEdSyncInfo(path)] as const)).then(entries => {
+      if (cancelled) return
+      const next: Record<string, EdSyncInfo> = {}
+      for (const [path, info] of entries) {
+        if (info) next[path] = info
+      }
+      setEdSyncInfoByPath(next)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [materials])
 
   useEffect(() => {
     if (!selected?.path || !window.tokensmith) return
@@ -174,13 +193,20 @@ export function LibraryWorkspace(props: Props) {
       {selected && <button className="library-back" onClick={() => { setSelectedId(null); setError('') }}><ArrowLeft size={16} />All documents</button>}
       <h1>{selected ? (document?.title || (documentPath ? leaf(documentPath) : selected.title)) : 'Documents'}</h1>
       {!selected && <p>{props.documentsLoading ? 'Loading documents…' : `${documents.length + pending.length} document${documents.length + pending.length === 1 ? '' : 's'}`}</p>}
-    </div>{!selected && <button className="primary-action" disabled={adding} onClick={() => void addDocuments()}><Plus size={16} />Add documents</button>}</header>
+    </div>{!selected && <div className="collection-header-actions">
+      {props.collection && <button className="secondary-action" disabled={adding || edImport.syncing} onClick={() => edImport.openImport()}><MessageSquareText size={16} />Import Ed Discussion</button>}
+      <button className="primary-action" disabled={adding} onClick={() => void addDocuments()}><Plus size={16} />Add documents</button>
+    </div>}</header>
     {folderPreparation.panel}
+    {edImport.panel}
+    {edImport.notice && <p role="status">{edImport.notice}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {props.documentsError && <p className="inline-error" role="alert">{props.documentsError} <button onClick={props.onReloadDocuments}>Retry</button></p>}
     {selected ? <>
       {settings()}
       <div className="library-preparation-actions">
+      {selected.path && edSyncInfoByPath[selected.path] && <button className="secondary-action" disabled={selected.status === 'indexing' || edImport.syncing}
+        onClick={() => edImport.openResync(selected, edSyncInfoByPath[selected.path!])}><RefreshCw size={16} />Sync Ed posts</button>}
       {props.onExtractTopics && (selected.chunkCount ?? 0) > 0 && <button className="secondary-action" disabled={selected.status === 'indexing'}
         onClick={() => { setError(''); void props.onExtractTopics!(selected.id, modelId).catch(reason => setError(libraryError(reason))) }}>Extract topics</button>}
 
@@ -246,6 +272,8 @@ export function LibraryWorkspace(props: Props) {
           <div className="library-collection-actions"><div>
             <button onClick={() => openDocument(document)}>Read</button>
             <button onClick={() => inspect(item, document.path)}>Details</button>
+            {item.path && edSyncInfoByPath[item.path] && <button disabled={item.status === 'indexing' || edImport.syncing}
+              onClick={() => edImport.openResync(item, edSyncInfoByPath[item.path!])}><RefreshCw size={14} />Sync Ed posts</button>}
             {(item.status === 'needsReview' || item.status === 'paused') && <button className="secondary-action"
               onClick={() => item.preparation ? props.onResumeMaterialIndexing(item.id) : inspect(item, document.path)}>
               {item.preparation ? 'Resume preparation' : 'Choose preparation settings'}</button>}
@@ -260,6 +288,8 @@ export function LibraryWorkspace(props: Props) {
           {item.error && <p className="inline-error">{libraryError(item.error)}</p>}</div>
         <div className="library-collection-actions"><div>
           <button onClick={() => inspect(item)}>Details</button>
+          {item.path && edSyncInfoByPath[item.path] && <button disabled={item.status === 'indexing' || edImport.syncing}
+            onClick={() => edImport.openResync(item, edSyncInfoByPath[item.path!])}><RefreshCw size={14} />Sync Ed posts</button>}
           {item.status === 'indexing' ? <button onClick={() => props.onPauseMaterialIndexing(item.id)}><Pause size={14} />Pause</button> :
             item.status !== 'ready' && (!item.preparation ? <button onClick={() => inspect(item)}>Choose preparation</button> : <button onClick={() => props.onResumeMaterialIndexing(item.id)}><RefreshCw size={14} />{item.status === 'paused' ? 'Resume' : 'Retry'}</button>)}
           {!props.documentsLoading && !props.documentsError && (item.fileCount ?? 1) <= 1 && <button aria-label={`Remove ${item.title}`} onClick={() => props.onRemoveMaterial(item.id)}><Trash2 size={14} /></button>}
