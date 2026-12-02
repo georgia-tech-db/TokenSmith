@@ -26,23 +26,32 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { requireTranspiledTs } from '../unit/typescript/ts-module-loader.mjs'
 
+const CROSS_DOMAIN_DOCUMENTS = [
+  { collectionId: '2', title: 'Algorithms', file: 'algorithms-reductions.pdf' },
+  { collectionId: '2', title: 'Algorithms', file: 'algorithms-subset-sum.pdf' },
+  { collectionId: '3', title: 'LLM Compiler', file: 'compiler.pdf' },
+  { collectionId: '4', title: 'NIST storage security', file: 'nist-recovery.pdf' },
+  { collectionId: '4', title: 'NIST storage security', file: 'nist-encryption.pdf' }
+]
+
 const { values } = parseArgs({
   options: {
-    dataset: { type: 'string', default: 'tests/dataset/DistributedObjectModel.json' },
-    pdf: { type: 'string', default: 'tests/dataset/A Distributed Object Model for the Java System.pdf' },
+    dataset: { type: 'string', default: 'tests/benchmarks/cross_domain_cases.json' },
+    pdf: { type: 'string' },
+    'fixtures-dir': { type: 'string', default: 'tests/fixtures/cross-domain' },
     'embedder-provider': { type: 'string', default: 'gemini' },
     'embedder-model': { type: 'string', default: 'gemini-embedding-2' },
     'generator-provider': { type: 'string', default: 'gemini' },
     'generator-model': { type: 'string', default: 'gemma-4-26b-a4b-it' },
     'judge-model': { type: 'string', default: process.env.JEV_MODEL || 'jev-latest' },
-    limit: { type: 'string', default: '4' },
+    limit: { type: 'string', default: '7' },
     threshold: { type: 'string', default: '0.7' },
     'high-threshold': { type: 'string' },
     'low-threshold': { type: 'string', default: '0.4' },
     'pass-band': { type: 'string', default: 'medium' },
     'pass-rate': { type: 'string', default: '0.85' },
-    out: { type: 'string', default: 'tmp/dom/evaluation-report.json' },
-    summary: { type: 'string', default: 'tmp/dom/evaluation-summary.md' },
+    out: { type: 'string', default: 'tmp/cross-domain/evaluation-report.json' },
+    summary: { type: 'string', default: 'tmp/cross-domain/evaluation-summary.md' },
     'dry-run': { type: 'boolean', default: false },
     'force-reindex': { type: 'boolean', default: false },
     'max-retries': { type: 'string', default: '4' },
@@ -51,7 +60,16 @@ const { values } = parseArgs({
 })
 
 const datasetPath = resolve(values.dataset)
-const pdfPath = resolve(values.pdf)
+const useSinglePdf = Boolean(values.pdf)
+const pdfPath = useSinglePdf ? resolve(values.pdf) : null
+const fixturesDir = resolve(values['fixtures-dir'])
+const corpusDocs = useSinglePdf
+  ? [{ collectionId: null, title: basename(pdfPath, '.pdf'), path: pdfPath }]
+  : CROSS_DOMAIN_DOCUMENTS.map((doc) => ({
+      collectionId: doc.collectionId,
+      title: doc.title,
+      path: join(fixturesDir, doc.file)
+    }))
 const outPath = resolve(values.out)
 const summaryPath = resolve(values.summary)
 const threshold = Number(values.threshold)
@@ -83,8 +101,12 @@ if (useSourcesFrom && !existsSync(sourcesFromPath)) {
 if (!useSourcesFrom && !existsSync(datasetPath)) {
   throw new Error(`Dataset not found: ${datasetPath}`)
 }
-if (!isDryRun && !useSourcesFrom && !existsSync(pdfPath)) {
-  throw new Error(`PDF not found: ${pdfPath}`)
+if (!isDryRun && !useSourcesFrom) {
+  for (const doc of corpusDocs) {
+    if (!existsSync(doc.path)) {
+      throw new Error(`PDF not found: ${doc.path}`)
+    }
+  }
 }
 if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
   throw new Error('--threshold must be between 0 and 1')
@@ -462,7 +484,7 @@ mkdirSync(dirname(summaryPath), { recursive: true })
 const results = {
   createdAt: new Date().toISOString(),
   dataset: useSourcesFrom ? (retrievedSourcesFile?.dataset ?? values.dataset) : values.dataset,
-  pdf: useSourcesFrom ? (retrievedSourcesFile?.corpus ?? values.pdf) : values.pdf,
+  pdf: useSourcesFrom ? (retrievedSourcesFile?.corpus ?? values.pdf ?? values['fixtures-dir']) : (values.pdf ?? values['fixtures-dir']),
   sourcesFrom: useSourcesFrom ? values['sources-from'] : null,
   embedder: useSourcesFrom
     ? (retrievedSourcesFile?.embedder ?? { provider: 'external', model: 'from-sources-file' })
@@ -487,14 +509,14 @@ console.log(`• Mode:       ${isDryRun ? 'DRY-RUN (Offline simulated)' : 'LIVE 
 console.log('='.repeat(70))
 
 try {
-  let material
-  const userDataPath = resolve(root, 'tmp', 'dom', 'profile')
+  const allMaterials = []
+  const materialsByCollection = new Map()
+  const userDataPath = join(dirname(outPath), 'profile')
   mkdirSync(userDataPath, { recursive: true })
 
   if (useSourcesFrom) {
     // Step 2 decoupled mode: retrieval already done by Step 1. No engine worker,
     // no indexing, no embedder — sources are read from the file per case below.
-    material = null
     console.log(`\n✓ Using pre-retrieved sources from ${values['sources-from']} (no worker, no index, no Gemini).\n`)
   } else if (!isDryRun) {
     if (!existsSync(pythonBin)) {
@@ -505,53 +527,74 @@ try {
     const health = await workerRequest('health', {})
     if (!health?.ok) throw new Error('Python engine health check failed.')
 
-    // Check if the document has already been indexed with this embedder in userDataPath
-    let cachedMaterial = null
+    let existingMaterials = []
     if (!forceReindex) {
       try {
         const listResult = await workerRequest('list_materials', { userDataPath })
-        const materials = listResult?.materials ?? []
-        cachedMaterial = materials.find(
-          (m) =>
-            m.status === 'ready' &&
-            m.chunkCount > 0 &&
-            (
-              (m.path && resolve(m.path) === pdfPath) ||
-              (m.path && basename(m.path) === basename(pdfPath))
-            )
-        )
+        existingMaterials = listResult?.materials ?? []
       } catch {
         // Fall back to indexing if list_materials fails
       }
     }
 
-    if (cachedMaterial) {
-      material = cachedMaterial
-      console.log(`\n✓ Reusing cached embeddings for ${pdfPath} (${material.chunkCount} chunks, 0 embedding API calls).\n`)
-    } else {
-      console.log(`\nIndexing PDF via ${values['embedder-model']}...`)
-      const indexResult = await workerRequest('index_material', {
-        path: pdfPath,
-        userDataPath,
-        model: embedder
-      })
-      material = indexResult.material
-      if (!material || material.status !== 'ready') {
-        throw new Error(`Indexing failed: ${JSON.stringify(material)?.slice(0, 200)}`)
+    for (const doc of corpusDocs) {
+      const cachedMaterial = existingMaterials.find(
+        (m) =>
+          m.status === 'ready' &&
+          m.chunkCount > 0 &&
+          ((m.path && resolve(m.path) === doc.path) || (m.path && basename(m.path) === basename(doc.path)))
+      )
+
+      let mat
+      if (cachedMaterial) {
+        mat = cachedMaterial
+        console.log(`✓ Reusing cached embeddings for ${basename(doc.path)} (${mat.chunkCount} chunks, 0 embedding API calls).`)
+      } else {
+        console.log(`Indexing ${basename(doc.path)} via ${values['embedder-model']}...`)
+        const indexResult = await workerRequest('index_material', {
+          path: doc.path,
+          userDataPath,
+          model: embedder
+        })
+        mat = indexResult.material
+        if (!mat || mat.status !== 'ready') {
+          throw new Error(`Indexing failed for ${basename(doc.path)}: ${JSON.stringify(mat)?.slice(0, 200)}`)
+        }
+        console.log(`✓ Indexed ${basename(doc.path)}: ${mat.chunkCount} chunks (${mat.wordCount} words).`)
       }
-      console.log(`✓ Indexed ${material.chunkCount} chunks (${material.wordCount} words).\n`)
+
+      allMaterials.push(mat)
+      if (doc.collectionId) {
+        const list = materialsByCollection.get(doc.collectionId) ?? []
+        list.push(mat)
+        materialsByCollection.set(doc.collectionId, list)
+      }
     }
+    console.log('')
   } else {
-    material = { id: 'mock-mat', kind: 'pdf', title: 'A Distributed Object Model', status: 'ready', chunkCount: 30 }
-    console.log('\n✓ Dry-run: simulated document ready.\n')
+    for (const doc of corpusDocs) {
+      const mat = { id: `mock-${basename(doc.path, '.pdf')}`, kind: 'pdf', title: doc.title, status: 'ready', chunkCount: 10 }
+      allMaterials.push(mat)
+      if (doc.collectionId) {
+        const list = materialsByCollection.get(doc.collectionId) ?? []
+        list.push(mat)
+        materialsByCollection.set(doc.collectionId, list)
+      }
+    }
+    console.log(`\n✓ Dry-run: ${allMaterials.length} simulated document(s) ready.\n`)
   }
 
   // Iterate over evaluation benchmark cases
   for (const item of dataset) {
     const id = String(item.id ?? results.cases.length + 1)
-    const category = item.category || 'General'
+    const category = item.category || (item.collectionId ? `Collection ${item.collectionId}` : 'General')
     const question = String(item.question ?? '').trim()
-    const idealAnswer = String(item.ideal_answer ?? '').trim()
+    const idealAnswer = String(item.ideal_answer ?? item.referenceAnswer ?? '').trim()
+    const caseLimit = Number.isFinite(Number(item.topK)) && Number(item.topK) > 0 ? Number(item.topK) : searchLimit
+    const caseMaterials =
+      item.collectionId && materialsByCollection.has(String(item.collectionId))
+        ? materialsByCollection.get(String(item.collectionId))
+        : allMaterials
     const record = { id, category, question, referenceAnswer: idealAnswer }
     results.cases.push(record)
 
@@ -590,7 +633,7 @@ try {
         const chatRequest = {
           prompt: question,
           messages: [],
-          materials: [material],
+          materials: caseMaterials,
           settings: {},
           model: {
             id: `remote:${values['generator-model']}`,
@@ -609,8 +652,8 @@ try {
             const result = await workerRequest('search', {
               userDataPath,
               query,
-              materials: [material],
-              limit: searchLimit,
+              materials: caseMaterials,
+              limit: caseLimit,
               searchMode: 'hybrid',
               embeddingModels: [embedder],
               embeddingModel: embedder
@@ -626,10 +669,11 @@ try {
         messages = studyChatMessages(prepared.request)
         record.sourceBudget = sourceContextBudgetForRequest(prepared.request)
       } else {
-        retrievedSources = [{ id: 'mock-source-1', excerpt: item.key_evidence_quote || 'Evidence quote' }]
+        const dryRunExcerpt = item.key_evidence_quote || idealAnswer || 'Evidence quote'
+        retrievedSources = [{ id: 'mock-source-1', excerpt: dryRunExcerpt }]
         messages = [
           { role: 'system', content: 'You are a tutor helping an undergraduate.' },
-          { role: 'user', content: `Context: ${item.key_evidence_quote || ''}\n\nQuestion: ${question}` }
+          { role: 'user', content: `Context: ${dryRunExcerpt}\n\nQuestion: ${question}` }
         ]
       }
 

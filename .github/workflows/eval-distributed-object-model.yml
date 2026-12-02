@@ -76,8 +76,8 @@ jobs:
         id: cache-embeddings
         uses: actions/cache/restore@v4
         with:
-          path: tmp/dom/profile
-          key: gemini-dom-embeddings-${{ hashFiles('tests/dataset/A Distributed Object Model for the Java System.pdf') }}
+          path: tmp/cross-domain/profile
+          key: gemini-cross-domain-embeddings-${{ hashFiles('tests/fixtures/cross-domain/*.pdf') }}
 
       - name: Run End-to-End Evaluation Pipeline
         env:
@@ -93,15 +93,15 @@ jobs:
           JUDGE_MODEL: ${{ inputs.judge_model || 'jev-latest' }}
         run: |
           node tests/experiments/run-eval-pipeline.mjs \
-            --dataset "tests/dataset/DistributedObjectModel.json" \
-            --pdf "tests/dataset/A Distributed Object Model for the Java System.pdf" \
+            --dataset "tests/benchmarks/cross_domain_cases.json" \
+            --fixtures-dir "tests/fixtures/cross-domain" \
             --embedder-provider "gemini" \
             --embedder-model "$EMBEDDER_MODEL" \
             --generator-provider "gemini" \
             --generator-model "$GENERATOR_MODEL" \
             --judge-model "$JUDGE_MODEL" \
-            --out "tmp/dom/evaluation-report.json" \
-            --summary "tmp/dom/evaluation-summary.md" \
+            --out "tmp/cross-domain/evaluation-report.json" \
+            --summary "tmp/cross-domain/evaluation-summary.md" \
             --threshold "$PASS_THRESHOLD" \
             --high-threshold "$HIGH_THRESHOLD" \
             --low-threshold "$LOW_THRESHOLD" \
@@ -112,30 +112,30 @@ jobs:
         if: always()
         run: |
           echo "=== Profile directory contents ==="
-          ls -la tmp/dom/profile || echo "Directory does not exist"
+          ls -la tmp/cross-domain/profile || echo "Directory does not exist"
 
       - name: Save Gemini Document Embeddings Cache
         if: always() && steps.cache-embeddings.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: tmp/dom/profile
-          key: gemini-dom-embeddings-${{ hashFiles('tests/dataset/A Distributed Object Model for the Java System.pdf') }}
+          path: tmp/cross-domain/profile
+          key: gemini-cross-domain-embeddings-${{ hashFiles('tests/fixtures/cross-domain/*.pdf') }}
 
       - name: Publish Job Summary
         if: always()
         run: |
-          if [ -f tmp/dom/evaluation-summary.md ]; then
-            cat tmp/dom/evaluation-summary.md >> $GITHUB_STEP_SUMMARY
+          if [ -f tmp/cross-domain/evaluation-summary.md ]; then
+            cat tmp/cross-domain/evaluation-summary.md >> $GITHUB_STEP_SUMMARY
           fi
 
       - name: Upload Evaluation Artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: distributed-object-model-eval-results
+          name: cross-domain-eval-results
           path: |
-            tmp/dom/evaluation-report.json
-            tmp/dom/evaluation-summary.md
-            tmp/dom/profile/**
+            tmp/cross-domain/evaluation-report.json
+            tmp/cross-domain/evaluation-summary.md
+            tmp/cross-domain/profile/**
           if-no-files-found: warn
 
