@@ -15,10 +15,23 @@
 
 .query-plan-top-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 14px;
+}
+
+.query-plan-summary {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  color: var(--content-ink, #30343a);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.query-plan-summary p {
+  margin: 0;
 }
 
 .query-plan-totals {
@@ -76,6 +89,27 @@
   border-color: var(--line-strong, #c5c9c5);
 }
 
+.query-plan-disclosure-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle, #d6d9d6);
+  border-radius: 999px;
+  background: var(--surface, #ffffff);
+  color: var(--content-ink, #30343a);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.query-plan-disclosure-btn:hover,
+.query-plan-disclosure-btn[aria-expanded="true"] {
+  background: var(--green-soft, #eef0ee);
+  border-color: var(--line-strong, #c5c9c5);
+}
+
 .query-plan-info-icon-inline {
   display: inline-flex;
   align-items: center;
@@ -95,6 +129,10 @@
   border: 1px solid var(--border-subtle, #e5e7e5);
   border-radius: 8px;
   background: var(--panel-soft, #f7f8f7);
+}
+
+.query-plan-summary-bar-container {
+  gap: 6px;
 }
 
 .query-plan-stacked-bar {
@@ -183,6 +221,15 @@
   background: rgb(0 0 0 / 4%);
 }
 
+.query-plan-summary-legend .query-plan-legend-item {
+  padding: 0;
+  cursor: default;
+}
+
+.query-plan-summary-legend .query-plan-legend-item:hover {
+  background: transparent;
+}
+
 .query-plan-legend-item.is-bottleneck {
   color: var(--danger, #b3261e);
   font-weight: 650;
@@ -203,6 +250,32 @@
   height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.query-plan-details {
+  display: grid;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle, #e5e7e5);
+}
+
+.query-plan-details[hidden] {
+  display: none;
+}
+
+.query-plan-breakdown {
+  display: grid;
+  gap: 8px;
+}
+
+.query-plan-breakdown[hidden] {
+  display: none;
+}
+
+.query-plan-details-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .query-plan-stages {
@@ -399,6 +472,11 @@
     flex-direction: column;
     align-items: flex-start;
   }
+
+  .query-plan-top-row {
+    flex-wrap: wrap;
+  }
+
   .query-plan-stage-title-group, .query-plan-stage-metrics {
     flex-wrap: wrap;
   }
