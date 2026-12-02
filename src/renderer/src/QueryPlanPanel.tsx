@@ -125,12 +125,14 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
   answerReadyMs?: number
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [expandedDescriptions, setExpandedDescriptions] = useState<Set<string>>(() => new Set())
   const { text, breakdown } = plan
   const hasAnswerTime = typeof answerReadyMs === 'number' && Number.isFinite(answerReadyMs) && answerReadyMs >= 0
   const allStageKeys = stageKeys(breakdown.stages)
   const allDescriptionsOpen = allStageKeys.length > 0 && allStageKeys.every((key) => expandedDescriptions.has(key))
   const detailsId = `${panelId}-details`
+  const breakdownId = `${panelId}-breakdown`
   const slowestLabel = breakdown.bottleneck?.substageLabel ?? breakdown.bottleneck?.label
   const slowestDuration = breakdown.bottleneck?.substageDurationLabel ?? breakdown.bottleneck?.durationLabel
   const summaryLines = [
@@ -163,7 +165,7 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
           <div className="query-plan-summary" aria-label="Query plan summary">
             {summaryLines.map((line) => <p key={line}>{line}</p>)}
           </div>
-          <button type="button" className="query-plan-more-details-btn" aria-expanded={detailsOpen} aria-controls={detailsId}
+          <button type="button" className="query-plan-disclosure-btn" aria-expanded={detailsOpen} aria-controls={detailsId}
             onClick={() => setDetailsOpen((value) => !value)}>
             <span>{detailsOpen ? 'Less details' : 'More details'}</span>
           </button>
@@ -226,6 +228,12 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
               </div>
             </div>
           )}
+        </div>
+        <button type="button" className="query-plan-disclosure-btn" aria-expanded={breakdownOpen} aria-controls={breakdownId}
+          onClick={() => setBreakdownOpen((value) => !value)}>
+          <span>{breakdownOpen ? 'Hide stage breakdown' : 'Show stage breakdown'}</span>
+        </button>
+        <div className="query-plan-breakdown" id={breakdownId} hidden={!breakdownOpen}>
           <div className="query-plan-details-actions">
             <button
               type="button"
@@ -237,7 +245,6 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
               <span>{allDescriptionsOpen ? 'Hide stage guides' : 'Explain all stages'}</span>
             </button>
           </div>
-
           <div className="query-plan-stages" aria-label="Answer generation stages">
             {breakdown.stages.map((stage) => (
               <StageRow
@@ -249,7 +256,6 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
               />
             ))}
           </div>
-
           <details className="query-plan-raw-details">
             <summary>Raw execution trace</summary>
             <pre className="query-plan-text">{text}</pre>

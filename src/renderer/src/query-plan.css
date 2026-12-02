@@ -89,7 +89,7 @@
   border-color: var(--line-strong, #c5c9c5);
 }
 
-.query-plan-more-details-btn {
+.query-plan-disclosure-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -104,8 +104,8 @@
   transition: background 120ms ease, border-color 120ms ease;
 }
 
-.query-plan-more-details-btn:hover,
-.query-plan-more-details-btn[aria-expanded="true"] {
+.query-plan-disclosure-btn:hover,
+.query-plan-disclosure-btn[aria-expanded="true"] {
   background: var(--green-soft, #eef0ee);
   border-color: var(--line-strong, #c5c9c5);
 }
@@ -261,6 +261,15 @@
 }
 
 .query-plan-details[hidden] {
+  display: none;
+}
+
+.query-plan-breakdown {
+  display: grid;
+  gap: 8px;
+}
+
+.query-plan-breakdown[hidden] {
   display: none;
 }
 

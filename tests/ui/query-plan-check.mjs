@@ -62,6 +62,15 @@ try {
   await page.waitForFunction(() => document.querySelector('.query-plan-details')?.hasAttribute('hidden') === true)
   assert.equal(await panel().locator('.query-plan-details').evaluate((node) => getComputedStyle(node).display), 'none',
     'Collapsed details must be hidden in layout')
+  const stageBreakdown = panel().getByRole('button', { name: 'Show stage breakdown', exact: true })
+  assert.equal(await stageBreakdown.getAttribute('aria-expanded'), 'false', 'Stage breakdown stays collapsed by default')
+  await stageBreakdown.click()
+  await panel().getByRole('button', { name: 'Hide stage breakdown', exact: true }).waitFor()
+  assert.notEqual(await panel().locator('.query-plan-breakdown').evaluate((node) => getComputedStyle(node).display), 'none',
+    'Stage breakdown can open independently')
+  assert.equal(await panel().locator('.query-plan-details').evaluate((node) => node.hasAttribute('hidden')), true,
+    'Opening the stage breakdown must not open detailed metrics')
+  await panel().getByRole('button', { name: 'Hide stage breakdown', exact: true }).click()
   await total('300 ms')
   await page.evaluate(value => window.queryPlanTest.setTrace(value), { totalDurationMs: 700, spans: [generation, { stage: 'Follow-up suggestions', startedAt: 2, durationMs: 400 }] })
   await total('700 ms')
@@ -91,6 +100,10 @@ try {
     await panel().getByRole('button', { name: 'Less details', exact: true }).waitFor()
     assert.notEqual(await panel().locator('.query-plan-details').evaluate((node) => getComputedStyle(node).display), 'none',
       'Expanded details must be visible in layout')
+    assert.equal(await panel().locator('.query-plan-breakdown').evaluate((node) => node.hasAttribute('hidden')), true,
+      'Opening detailed metrics must not open the stage breakdown')
+    await panel().getByRole('button', { name: 'Show stage breakdown', exact: true }).click()
+    await panel().getByRole('button', { name: 'Hide stage breakdown', exact: true }).waitFor()
     await panel().getByRole('button', { name: 'Explain all stages', exact: true }).click()
     assert.ok(await panel().locator('.query-plan-stage-description').count() >= 9)
     await panel().getByRole('button', { name: 'Hide stage guides', exact: true }).click()
