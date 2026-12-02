@@ -12,6 +12,14 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message))
 const answer = page.locator('.answer-explanation').first()
 const button = name => answer.getByRole('button', { name, exact: true })
+async function selectOriginalView() {
+  const basic = button('Basic')
+  if (await basic.count()) {
+    await basic.click()
+    return
+  }
+  await button('No Reasoning').click()
+}
 const panel = () => answer.getByRole('region', { name: 'Query plan', exact: true })
 const generation = { stage: 'Answer generation', startedAt: 1, durationMs: 300 }
 const trace = { totalDurationMs: 300, spans: [generation] }
@@ -27,7 +35,10 @@ async function openSavedAnswer() {
   }
 }
 async function total(value) {
-  await page.waitForFunction(expected => document.querySelector('.query-plan-totals dd')?.textContent === expected, value)
+  await page.waitForFunction(expected =>
+    document.querySelector('.query-plan-summary')?.textContent?.includes(expected)
+      || [...document.querySelectorAll('.query-plan-totals dd')].some(node => node.textContent === expected),
+  value)
 }
 async function layout() {
   assert.equal(await answer.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'Answer must not overflow horizontally')
@@ -45,6 +56,12 @@ try {
   await panel().waitFor()
   assert.equal(await button('Hide query plan').getAttribute('aria-expanded'), 'true')
   assert.equal(await button('Hide query plan').getAttribute('aria-controls'), await panel().getAttribute('id'))
+  const moreDetails = panel().getByRole('button', { name: 'More details', exact: true })
+  await moreDetails.waitFor()
+  assert.equal(await moreDetails.getAttribute('aria-expanded'), 'false', 'Detailed metrics stay collapsed by default')
+  await page.waitForFunction(() => document.querySelector('.query-plan-details')?.hasAttribute('hidden') === true)
+  assert.equal(await panel().locator('.query-plan-details').evaluate((node) => getComputedStyle(node).display), 'none',
+    'Collapsed details must be hidden in layout')
   await total('300 ms')
   await page.evaluate(value => window.queryPlanTest.setTrace(value), { totalDurationMs: 700, spans: [generation, { stage: 'Follow-up suggestions', startedAt: 2, durationMs: 400 }] })
   await total('700 ms')
@@ -70,6 +87,10 @@ try {
     await button('Show query plan').click()
     await total('5.42 s')
     assert.match(await panel().innerText(), /Answer ready in\s+5.40 s/)
+    await panel().getByRole('button', { name: 'More details', exact: true }).click()
+    await panel().getByRole('button', { name: 'Less details', exact: true }).waitFor()
+    assert.notEqual(await panel().locator('.query-plan-details').evaluate((node) => getComputedStyle(node).display), 'none',
+      'Expanded details must be visible in layout')
     await panel().getByRole('button', { name: 'Explain all stages', exact: true }).click()
     assert.ok(await panel().locator('.query-plan-stage-description').count() >= 9)
     await panel().getByRole('button', { name: 'Hide stage guides', exact: true }).click()
@@ -82,7 +103,7 @@ try {
     await button('Hide query plan').waitFor()
     await total('700 ms')
     assert.equal(await panel().locator('[data-stage="Library search"]').count(), 0, 'Simple answer must not borrow the original retrieval plan')
-    await button('Basic').click()
+    await selectOriginalView()
     await total('5.42 s')
     await button('Reasoning').click()
     await page.waitForFunction(() => window.reasoningTest.state().conversations.find(chat => chat.id === 'retry-test').messages[1].reasoningAnswer?.latencyTrace?.spans.length === 2)
