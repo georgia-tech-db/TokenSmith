@@ -128,14 +128,16 @@ try {
   await questionReady()
   assert.deepEqual((await activeSession()).documents.map(d => d.documentId), [3])
   assert.equal(await page.evaluate(id => window.practiceTest.state().practice.sessions.find(s => s.id === id).questions.length, abandoned.id), 0)
-  assert.equal(await page.evaluate(() => window.practiceTest.calls.filter(c => c.kind === 'true_false_question').length), 2)
+  // Two questions in view, abandoned and shown, plus the one prepared ahead of the shown question.
+  assert.equal(await page.evaluate(() => window.practiceTest.calls.filter(c => c.kind === 'true_false_question').length), 3)
   assert.equal(await page.evaluate(() => window.practiceTest.calls.some(c => c.kind === 'cancel')), true)
   const resumed = (await activeSession()).id
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Chat', exact: true }).click()
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Practice', exact: true }).click()
   await questionReady()
   assert.equal((await activeSession()).id, resumed)
-  assert.equal(await page.evaluate(() => window.practiceTest.calls.filter(c => c.kind === 'true_false_question').length), 2)
+  // The question prepared ahead was cancelled on leaving Practice and is not restarted on return.
+  assert.equal(await page.evaluate(() => window.practiceTest.calls.filter(c => c.kind === 'true_false_question').length), 3)
 
   // Changing selection in Chat invalidates a hidden Practice request too.
   await initial('&slow-model')
