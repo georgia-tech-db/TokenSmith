@@ -80,6 +80,8 @@ interface OllamaShowResponse {
 }
 
 interface OllamaChatResponse {
+  done?: boolean
+  error?: string
   done_reason?: string
   prompt_eval_count?: number
   eval_count?: number
@@ -856,6 +858,51 @@ interface OllamaCompletionOverrides {
   thinking?: boolean
   signal?: AbortSignal
   onComplete?: (payload: OllamaChatResponse) => void
+  onAnswerDelta?: (text: string) => void
+}
+
+async function readOllamaAnswerStream(
+  response: Response, modelName: string, signal: AbortSignal, emit: (text: string) => void
+): Promise<OllamaChatResponse> {
+  const reader = response.body?.getReader()
+  if (!reader) throw appError('TS-MODEL-006', { modelName })
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let content = ''
+
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = done ? '' : lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const payload = JSON.parse(line) as OllamaChatResponse | null
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw appError('TS-MODEL-006', { modelName })
+        }
+        if (typeof payload.error === 'string' && payload.error) {
+          const { code } = classifyFailure(payload.error, 'local-chat')
+          throw appError(code === 'TS-APP-999' ? 'TS-MODEL-006' : code, { modelName, operation: 'generation' })
+        }
+        // Only final-answer text belongs in the chat preview.
+        const text = payload.message?.content
+        if (text !== undefined && typeof text !== 'string') throw appError('TS-MODEL-006', { modelName })
+        if (text) {
+          content += text
+          emit(text)
+        }
+        if (payload.done === true) return { ...payload, message: { content } }
+      }
+      if (done) throw appError('TS-MODEL-006', { modelName })
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
 }
 
 async function requestOllamaChatCompletion(
@@ -872,12 +919,13 @@ async function requestOllamaChatCompletion(
   }
   // Keep cancellation and timeout active until the response body is consumed.
   const timeout = AbortSignal.timeout(overrides.timeoutMs ?? (overrides.thinking ? 300_000 : 180_000))
+  const signal = overrides.signal ? AbortSignal.any([overrides.signal, timeout]) : timeout
   return observeModelLoading({ baseUrl, modelName, contextLength: settings?.contextLength, role: 'generator' }, async () => {
     const response = await fetch(`${ollamaApiBaseUrl(baseUrl)}/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json'
+        Accept: overrides.onAnswerDelta ? 'application/x-ndjson' : 'application/json'
       },
       body: JSON.stringify({
         model: modelName,
@@ -888,10 +936,10 @@ async function requestOllamaChatCompletion(
           ...(overrides.temperature !== undefined ? { temperature: overrides.temperature } : {})
         },
         ...(overrides.format ? { format: overrides.format } : {}),
-        stream: false,
+        stream: Boolean(overrides.onAnswerDelta),
         think: overrides.thinking ?? false
       }),
-      signal: overrides.signal ? AbortSignal.any([overrides.signal, timeout]) : timeout
+      signal
     })
 
     if (!response.ok) {
@@ -902,7 +950,9 @@ async function requestOllamaChatCompletion(
       throw appError(code, { modelName, operation: 'generation' })
     }
 
-    return (await response.json()) as OllamaChatResponse
+    return overrides.onAnswerDelta
+      ? await readOllamaAnswerStream(response, modelName, signal, overrides.onAnswerDelta)
+      : (await response.json()) as OllamaChatResponse
   }).catch(reason => {
     if (!overrides.signal?.aborted && timeout.aborted) throw appError('TS-MODEL-003', { modelName, operation: 'generation' })
     if (!overrides.signal?.aborted && reason instanceof TypeError) throw appError('TS-MODEL-001', { modelName })
@@ -1146,16 +1196,24 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
   const runtimeSettings = runtimeRequest.modelSettings
   logRuntimeContextBudget('chat_runtime_context_budget', runtimeRequest)
   let generationPayload: OllamaChatResponse | undefined
+  let firstAnswerTextMs: number | undefined
   const generationStartedAt = Date.now()
+  const generationStarted = performance.now()
   const generationTimer = startLatencySpan('Answer generation')
+  const sendDelta = options.onAnswerDelta
   const text = await runOllamaChatCompletion(baseUrl, modelName, messages, runtimeSettings, {
     maxTokens: runtimeSettings?.maxLength ?? sourceContextBudgetForRequest(runtimeRequest).answerReserveTokens,
     thinking: runtimeSettings?.thinking === true,
     signal: options.signal,
+    onAnswerDelta: sendDelta ? (delta) => {
+      if (firstAnswerTextMs === undefined && delta.trim()) firstAnswerTextMs = performance.now() - generationStarted
+      sendDelta(delta)
+    } : undefined,
     onComplete: (payload) => { generationPayload = payload }
   })
   const answerCompletionSpan = generationTimer.finish({
-    details: ollamaCompletionDetails(generationPayload),
+    details: { ...ollamaCompletionDetails(generationPayload),
+      ...(firstAnswerTextMs === undefined ? {} : { first_answer_text_ms: firstAnswerTextMs }) },
     children: ollamaTimingChildren(generationPayload, generationStartedAt)
   })
   const generationSpan: LatencySpan = {
