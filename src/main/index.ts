@@ -512,7 +512,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('cloud:forget', (_event, connectionId: string) => cloudResult(() => cloudGenerators.forget(connectionId)))
   ipcMain.handle('cloud:cancel', (_event, requestId: string) => cloudGenerators.cancel(requestId))
   ipcMain.handle('engine:list', () => listEngines())
-  ipcMain.handle('engine:chat', async (event, request: EngineChatRequest) => {
+  ipcMain.handle('engine:chat', async (event, request: EngineChatRequest, streamAnswer?: boolean) => {
     const key = `${event.sender.id}:${request.requestId}`
     const controller = new AbortController()
     const tracked = trackCollectionRequest(request, controller)
@@ -522,6 +522,11 @@ app.whenReady().then(async () => {
         if (!event.sender.isDestroyed()) event.sender.send('engine:model-loading', progress)
       }, controller.signal, () => sendChatMessage(request, {
         signal: controller.signal,
+        onAnswerDelta: streamAnswer && request.requestId ? (text) => {
+          if (!controller.signal.aborted && !event.sender.isDestroyed()) {
+            event.sender.send('engine:answer-delta', request.requestId, text)
+          }
+        } : undefined,
         onAnswer: (answer, hasFollowUps) => {
           tracked.finish()
           if (request.requestId && !controller.signal.aborted && !event.sender.isDestroyed()) {
