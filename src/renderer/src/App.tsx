@@ -2523,6 +2523,7 @@ function ChatScreen({
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({})
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
   const [pendingConversationId, setPendingConversationId] = useState<string | null>(null)
+  const [answerPreview, setAnswerPreview] = useState('')
   const [isPreparingFollowUps, setIsPreparingFollowUps] = useState(false)
   const foregroundRequestRef = useRef<string | null>(null)
   const stopStarterRef = useRef<(() => void) | null>(null)
@@ -2538,6 +2539,7 @@ function ChatScreen({
       void window.tokensmith?.cancelChatRequest?.(id).catch(() => {})
       foregroundRequestRef.current = null
     }
+    setAnswerPreview('')
     setIsPreparingFollowUps(false)
   }
   function beginForeground(kind: GenerationKind, label: string, inputChars = 0, runtimeSettings = selectedModelSettings) {
@@ -3767,6 +3769,25 @@ function ChatScreen({
     let rewrittenRequest: EngineChatRequest | undefined
     let clarificationReply: EngineChatResponse | undefined
     let clientLatencySpans: LatencySpan[] = []
+    let partialAnswer = ''
+    let previewFrame: number | undefined
+    let answerPublished = false
+
+    function cancelPreviewFrame() {
+      if (previewFrame === undefined) return
+      window.cancelAnimationFrame(previewFrame)
+      previewFrame = undefined
+    }
+
+    function onAnswerDelta(text: string) {
+      if (requestSequenceRef.current !== requestSequence || answerPublished) return
+      partialAnswer += text
+      // Coalesce tokens from the same frame before parsing the Markdown again.
+      previewFrame ??= window.requestAnimationFrame(() => {
+        previewFrame = undefined
+        if (requestSequenceRef.current === requestSequence && !answerPublished) setAnswerPreview(partialAnswer)
+      })
+    }
 
     try {
       if (window.tokensmith && (documentScope.length > 0 || activeConversation.practiceReference)) {
@@ -3835,6 +3856,9 @@ function ChatScreen({
       let answerDurationMs: number | undefined
       function publishAnswer(reply: EngineChatResponse) {
         if (requestSequenceRef.current !== requestSequence) return
+        answerPublished = true
+        cancelPreviewFrame()
+        setAnswerPreview('')
         sourcePreview.finish(progressId)
         const latencyTrace = combineLatencyTrace(progressId, clientLatencySpans, reply.latencyTrace)
         const assistantMessage: ChatMessage = {
@@ -3898,7 +3922,7 @@ function ChatScreen({
         } else {
           progress.finish(progressId, 'Answer ready')
         }
-      })
+      }, selectedModel.engine === 'ollama' ? onAnswerDelta : undefined)
 
       if (requestSequenceRef.current !== requestSequence) return
       answerDurationMs ??= Math.max(0, Math.round(performance.now() - responseStartedAt))
@@ -3913,8 +3937,10 @@ function ChatScreen({
       setChatFailure({ modelId: selectedModel.id, ...classifyFailure(error, selectedModel.engine === 'remote' ? 'cloud-chat' : 'local-chat') })
       setChatError(readableErrorMessage(error, 'Chat request failed.'))
     } finally {
+      cancelPreviewFrame()
       sourcePreview.finish(progressId)
       if (requestSequenceRef.current === requestSequence) {
+        setAnswerPreview('')
         foregroundRequestRef.current = null
         setIsPreparingFollowUps(false)
         setPendingConversationId(null)
@@ -3999,6 +4025,12 @@ function ChatScreen({
                   />
                 )
               )
+            )}
+            {isPending && answerPreview.trim() && (
+              <article className="message-row" aria-label="Streaming answer" aria-busy="true">
+                <MessageAvatar role="assistant" />
+                <div><h3>TokenSmith</h3><MessageText text={answerPreview} /></div>
+              </article>
             )}
             {activeConversation.practiceReference && activeConversation.messages.filter(message => message.role === 'user').length === 1 &&
               <PracticeChatSuggestions key={activeConversation.id} conversation={activeConversation} model={selectedModel}
