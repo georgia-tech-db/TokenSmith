@@ -33,7 +33,8 @@ for (const [engine, run] of [['ollama', runOllamaStudyEngine], ['remote', runRem
       await started.promise
       assert.equal(done, false)
       assert.match(observed.answer.text, /atomic transaction/)
-      assert.deepEqual(observed.answer.sources, sources)
+      const expectedSources = engine === 'ollama' ? [{ ...sources[0], citationId: 1 }] : sources
+      assert.deepEqual(observed.answer.sources, expectedSources)
       assert.equal(observed.hasFollowUps, true)
       assert.deepEqual(observed.answer.latencyTrace.spans.map(({stage})=>stage), ['Context packing','Answer generation'])
       assert.equal(observed.answer.latencyTrace.requestId, 'generation-test')

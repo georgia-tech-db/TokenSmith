@@ -25,11 +25,13 @@ const sourceContextInstructions = [
   'Ground interpretations in the actual details and distinguish interpretation from explicit statements. For numerical material, retain units, dates, variable definitions, and assumptions. Distinguish reasoning and illustrative examples from measured results. Never invent implementation details, benchmark numbers, or guarantees. Evidence about one object or workload does not establish the same claim for another.',
   'If a specific judgment needs missing measurements or requirements, identify that uncertainty briefly and explain the relevant trade-off. Do not replace the explanation with a statement about missing context, and do not append unrelated limitations.',
   'Match the student\'s request: for code, include the relevant fenced code or clearly labeled illustrative code; for an example, work through a small example. Explain how the mechanism works and why it matters, with enough detail to teach the idea. For comparisons or judgments, state the conclusion and its conditions without overstating them.',
-  'Use short paragraphs and compact lists where helpful. Do not repeat background already explained. Do not mention source labels, locators, or page numbers, and do not end by asking whether the student wants more detail.'
+  'Use short paragraphs and compact lists where helpful. Do not repeat background already explained.'
 ]
 
-function sourceContextInstructionText(): string {
-  return sourceContextInstructions.join('\n')
+function sourceContextInstructionText(citeSources = false): string {
+  return sourceContextInstructions.join('\n') + (citeSources
+    ? ' Do not end by asking whether the student wants more detail.\nAfter a claim supported by an excerpt, add its exact citation marker (for example [S1]). Cite only excerpts that support the claim. Leave general background uncited. Do not write page numbers or spell out source labels.'
+    : ' Do not mention source labels, locators, or page numbers, and do not end by asking whether the student wants more detail.')
 }
 
 // Shapes how far an answer unpacks an idea, never what it is allowed to claim: the
@@ -89,6 +91,7 @@ interface SourceContextOptions {
   explanationDepth?: ExplanationDepth
   systemInstructions?: string
   includeEvidenceIds?: boolean
+  includeCitationIds?: boolean
   compactSources?: boolean
   wholeSources?: boolean
 }
@@ -271,7 +274,7 @@ function emptyBudget(options?: SourceContextOptions): SourceContextBudget {
   const safetyMargin = safetyMarginTokens(modelContextTokens)
   const fixedPromptText = [
     options?.modelSettings?.systemMessage,
-    options?.systemInstructions ?? sourceContextInstructions.join('\n'),
+    options?.systemInstructions ?? sourceContextInstructionText(),
     explanationDepthInstruction(options?.explanationDepth),
     options?.referenceText,
     options?.prompt ? `Question: ${options.prompt}` : ''
@@ -309,12 +312,19 @@ export function packSourceContext(
   let truncatedSourceCount = 0
 
   for (const source of sources) {
-    const prefix = (options.includeEvidenceIds ? `Evidence ID: ${practiceSourceKey(source)}\n` : '') + (options.compactSources ? `${source.sectionHeader ? `Section: ${source.sectionHeader}\n` : ''}Text: ` : sourcePrefix(source))
+    const citationId = options.includeCitationIds ? includedSources.length + 1 : undefined
+    const citation = citationId === undefined ? '' : `Citation: [S${citationId}]\n`
+    const evidence = options.includeEvidenceIds ? `Evidence ID: ${practiceSourceKey(source)}\n` : ''
+    const header = options.compactSources
+      ? `${source.sectionHeader ? `Section: ${source.sectionHeader}\n` : ''}Text: `
+      : sourcePrefix(source)
+    const prefix = citation + evidence + header
+    const includedSource = citationId === source.citationId ? source : { ...source, citationId }
     const suffix = '\n### End source unit\n'
     if (!options.includeBudget) {
       const unbudgetedText = sourceText(source)
       blocks.push(`${prefix}${unbudgetedText.text}${suffix}`)
-      includedSources.push(source)
+      includedSources.push(includedSource)
       continue
     }
 
@@ -342,7 +352,7 @@ export function packSourceContext(
     }
 
     blocks.push(block)
-    includedSources.push(source)
+    includedSources.push(includedSource)
     usedSourceTokens += blockTokens
     if (clipped.truncated) {
       truncatedSourceCount += 1
@@ -376,10 +386,10 @@ export function sourceContext(sources: ChatSource[], options: SourceContextOptio
   return packSourceContext(sources, options).context
 }
 
-function answerPromptForRequest(request: EngineChatRequest): string {
+function answerPromptForRequest(request: EngineChatRequest, citeSources: boolean): string {
   const question = (request.referenceExchange ? request.prompt : request.answerPrompt ?? request.prompt).trim()
   if (!request.answerToSimplify) return question
-  return `${question}\n\nTask: The student has already read the answer quoted above. Explain it more simply, rather than producing another full-length answer. Start with the main point in one plain sentence. Define necessary technical terms. Use only claims supported by the study excerpts, preserve the scenario's conditions and numbers, and correct any error in the old answer. Keep the explanation compact (aim for 120–180 words), including any steps the question requires. Avoid new background material, repeated conclusions, and source labels.`
+  return `${question}\n\nTask: The student has already read the answer quoted above. Explain it more simply, rather than producing another full-length answer. Start with the main point in one plain sentence. Define necessary technical terms. Use only claims supported by the study excerpts, preserve the scenario's conditions and numbers, and correct any error in the old answer. Keep the explanation compact (aim for 120–180 words), including any steps the question requires. Avoid new background material${citeSources ? ' and repeated conclusions' : ', repeated conclusions, and source labels'}.`
 }
 
 export function sourceContextBudgetForRequest(request: EngineChatRequest | EngineQuestionSuggestionRequest): SourceContextBudget {
@@ -498,8 +508,11 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
     | undefined
   const modelSettings = request.practiceTask ? { ...runtimeSettings, systemMessage: '' } : runtimeSettings
   const practiceInstructions = request.practiceTask ? practiceSystemPrompt(request.practiceTask, request.practiceAllowedIds) : undefined
+  const citeSources = !request.practiceTask && request.model.engine === 'ollama' &&
+    request.applicationSettings?.showSources !== false && Boolean(request.retrievedSources?.length)
+  const systemInstructions = practiceInstructions ?? sourceContextInstructionText(citeSources)
   const configuredSystemMessage = modelSettings?.systemMessage?.trim()
-  const answerPrompt = answerPromptForRequest(request)
+  const answerPrompt = answerPromptForRequest(request, citeSources)
   const referenceText = request.practiceTask ? '' : chatReferenceText(request)
   const { context, budget, sources } = packSourceContext(request.retrievedSources ?? [], {
     prompt: answerPrompt,
@@ -510,8 +523,9 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
     includeBudget: true,
     includeInstructions: false,
     explanationDepth: request.practiceTask ? undefined : requestExplanationDepth(request.applicationSettings),
-    systemInstructions: practiceInstructions,
+    systemInstructions,
     includeEvidenceIds: Boolean(request.practiceTask),
+    includeCitationIds: citeSources,
     wholeSources: Boolean(request.practiceTask),
     compactSources: request.practiceTask === 'chapter_topics'
   })
@@ -533,7 +547,7 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
   const messages: StudyChatMessage[] = []
   const systemMessage = [
     configuredSystemMessage,
-    practiceInstructions ?? (context || referenceText ? sourceContextInstructionText() : ''),
+    context || referenceText || practiceInstructions ? systemInstructions : '',
     request.practiceTask ? '' : explanationDepthInstruction(requestExplanationDepth(request.applicationSettings))
   ].filter(Boolean).join('\n\n')
 

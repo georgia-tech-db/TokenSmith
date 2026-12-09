@@ -9,6 +9,7 @@ const {
   filterSuggestedQuestions,
   followUpSuggestionMessages,
   modelAwareRuntimeSettings,
+  prepareStudyChatMessages,
   sourceContextBudgetForRequest,
   formatFollowUpInstruction,
   parseFollowUpSuggestions,
@@ -94,6 +95,28 @@ test('expanded units keep independent evidence boundaries within the model budge
   const budget = sourceContextBudgetForRequest(request)
   assert.equal(budget.truncatedSourceCount, 0)
   assert.ok(budget.estimatedPromptTokens + budget.answerReserveTokens + budget.safetyMarginTokens <= budget.modelContextTokens)
+})
+
+test('local answers cite only the sources packed into the final prompt', () => {
+  const request = {
+    ...suggestionRequest(),
+    prompt: 'How do transactions and logging help with recovery?',
+    modelSettings: { contextLength: 8192, maxLength: 1024 },
+    retrievedSources: [
+      { ...databaseSource, context: 'Too large to include. '.repeat(2000) },
+      databaseSource,
+      loggingSource
+    ]
+  }
+  const { messages, sources } = prepareStudyChatMessages(request)
+  assert.match(messages[0].content, /add its exact citation marker/)
+  assert.doesNotMatch(messages.at(-1).content, /Too large|Citation: \[S3\]/)
+  assert.match(messages.at(-1).content, /Citation: \[S1\][\s\S]*Transactions preserve[\s\S]*Citation: \[S2\][\s\S]*Logging records/)
+  assert.deepEqual(sources.map(source => [source.citationId, source.locator]), [[1, 'Page 4'], [2, 'Page 9']])
+
+  const result = answerWithOrderedSources('According to Source 2, logging helps recovery. [S2]', sources)
+  assert.match(result.text, /\[S2\]/)
+  assert.equal(result.sources[0].citationId, 2)
 })
 
 test('sourceContext prefers full chunk context over the short excerpt', () => {
