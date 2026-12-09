@@ -68,3 +68,8 @@
 .answer-review-pending { display: flex; align-items: center; gap: 9px; color: var(--content-muted, #4f5359); }
 .answer-review-pending span { flex: 1; }
 .answer-review-evidence { margin: 4px 0 0; padding: 2px 0 2px 9px; border-left: 2px solid var(--line); color: var(--content-muted, #4f5359); font-size: 0.82rem; font-style: italic; }
+.answer-review-text { margin: 10px 0 0; color: var(--ink); line-height: 1.6; }
+.answer-review-flagged { background: #ffd9d6; border-radius: 3px; padding: 1px 2px; }
+.answer-review-supported { background: #d9f2dc; border-radius: 3px; padding: 1px 2px; }
+.answer-review-background { color: var(--content-muted, #4f5359); font-style: italic; }
+.answer-review-legend { margin: 8px 0 0; color: var(--content-muted, #4f5359); font-size: 0.8rem; }

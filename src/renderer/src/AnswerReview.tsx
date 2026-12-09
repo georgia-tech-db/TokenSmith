@@ -28,6 +28,8 @@ function groupOf(claim: ReviewClaim): ReviewVerdict {
   return claim.verdict
 }
 
+const titleOf = Object.fromEntries(groups.map(({ verdict, title }) => [verdict, title])) as Record<ReviewVerdict, string>
+
 function reviewSummary(claims: ReviewClaim[]): string {
   return groups
     .map(({ verdict }) => [verdict, claims.filter((claim) => groupOf(claim) === verdict).length] as const)
@@ -69,31 +71,22 @@ export function AnswerReview({ review, onOpenSource }: {
       This check has only been tested with the Gemma 4 models TokenSmith recommends. With other models its
       verdicts may be unreliable; llama3.2&apos;s were no better than chance.
     </p>}
-    {groups.map(({ verdict, title }) => {
-      const claims = review.claims.filter((claim) => groupOf(claim) === verdict)
-      if (claims.length === 0) return null
-      return <div className={`answer-review-group verdict-${verdict}`} key={verdict}>
-        <h5>{title}</h5>
-        <ul>
-          {claims.map((claim) => <li key={claim.claim}>
-            <p className="answer-review-claim">{claim.claim}</p>
-            {claim.supportedConfidence !== undefined && claim.verdict !== 'background' &&
-              <p className="answer-review-confidence">Support score {Math.round(claim.supportedConfidence * 100)}/100 (flagged below 50)</p>}
-            {claim.evidence && <blockquote className="answer-review-evidence">{claim.evidence}</blockquote>}
-            {claim.note && <p className="answer-review-note">{claim.note}</p>}
-            {claim.passages.length > 0 && <div className="answer-review-passages">
-              {claim.passages.map((number) => {
-                const source = review.sources[number - 1]
-                return source && <button type="button" key={number} title={`${source.title}${source.locator ? `, ${source.locator}` : ''}`}
-                  onClick={() => onOpenSource(source, review.sources)}>
-                  Source {number}
-                </button>
-              })}
-            </div>}
-          </li>)}
-        </ul>
-      </div>
-    })}
+    <p className="answer-review-text">
+      {review.claims.map((claim, index) => {
+        const group = groupOf(claim)
+        const flagged = group === 'contradicted' || group === 'unsupported'
+        const score = claim.supportedConfidence !== undefined && claim.verdict !== 'background'
+          ? ` Support score ${Math.round(claim.supportedConfidence * 100)}/100.` : ''
+        return <span key={index}>
+          {index > 0 && ' '}
+          <span className={flagged ? 'answer-review-flagged' : group === 'supported' ? 'answer-review-supported' : 'answer-review-background'}
+            title={`${titleOf[group]}.${score}${claim.note ? ` ${claim.note}` : ''}`}>{claim.claim}</span>
+        </span>
+      })}
+    </p>
+    {review.claims.length > 0 &&
+      <p className="answer-review-legend"><span className="answer-review-supported">Green</span>: supported by the sources.{' '}
+        <span className="answer-review-flagged">Red</span>: may not be supported.</p>}
     {review.missingAssumptions.length > 0 && <div className="answer-review-group verdict-assumption">
       <h5>Assumptions the answer relies on</h5>
       <ul>{review.missingAssumptions.map((assumption) => <li key={assumption}><p className="answer-review-claim">{assumption}</p></li>)}</ul>
