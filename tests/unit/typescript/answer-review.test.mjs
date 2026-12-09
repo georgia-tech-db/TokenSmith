@@ -264,3 +264,58 @@ test('the reviewer is the model that wrote the answer, never a silent substitute
   // Answers saved before the generator was recorded fall back, and say so.
   assert.deepEqual(reviewModelFor(conversation[1], [ollamaModel, other], other), { model: other, sameModel: false })
 })
+
+test('only the catalog\'s Gemma models count as tested for Verify answer', () => {
+  const { isReviewTestedModel } = requireTranspiledTs('src/shared/model-catalog.ts')
+  assert.equal(isReviewTestedModel('gemma4:e4b'), true)
+  assert.equal(isReviewTestedModel('Gemma4:26B'), true)
+  assert.equal(isReviewTestedModel('llama3.2:latest'), false)
+  assert.equal(isReviewTestedModel('gpt-4o-mini'), false)
+})
+
+test('confidence pass reads P(no) per sentence from the verdict tokens and refuses a misaligned read', () => {
+  const { notSupportedProbabilities, withConfidence, answerConfidenceSchema } = requireTranspiledTs('src/main/engine/answer-review.ts')
+  const tokens = [
+    { token: '{"', logprob: 0 }, { token: '1', logprob: 0 }, { token: '":"', logprob: 0 },
+    { token: 'yes', logprob: Math.log(0.9), top_logprobs: [{ token: 'yes', logprob: Math.log(0.9) }, { token: 'no', logprob: Math.log(0.1) }] },
+    { token: '","', logprob: 0 }, { token: '2', logprob: 0 }, { token: '":"', logprob: 0 },
+    { token: 'no', logprob: Math.log(0.7), top_logprobs: [{ token: 'no', logprob: Math.log(0.7) }, { token: 'yes', logprob: Math.log(0.3) }] },
+    { token: '"}', logprob: 0 }
+  ]
+  const p = notSupportedProbabilities(tokens, 2)
+  assert.ok(Math.abs(p[0] - 0.1) < 1e-9 && Math.abs(p[1] - 0.7) < 1e-9)
+  assert.equal(notSupportedProbabilities(tokens, 3), undefined)
+  assert.equal(notSupportedProbabilities(undefined, 1), undefined)
+  const review = withConfidence({ claims: [{ claim: 'a', verdict: 'supported', passages: [1], note: '' }, { claim: 'b', verdict: 'supported', passages: [1], note: '' }] }, p)
+  assert.deepEqual(review.claims.map((claim) => Math.round(claim.supportedConfidence * 100)), [90, 30])
+  assert.deepEqual(answerConfidenceSchema(2).required, ['1', '2'])
+})
+
+test('combined confidence: claim split, windows, familiarity and the cutoff', () => {
+  const A = requireTranspiledTs('src/main/engine/answer-review.ts')
+  const sentences = [{ id: 1, text: 'The buffer pool caches pages.' }, { id: 2, text: 'It never evicts pages.' }]
+  // A sentence the split left out is checked as written; unreadable output checks every sentence whole.
+  const claims = A.parseClaimSplit('{"1":["The buffer pool caches pages."]}', sentences)
+  assert.deepEqual(claims, [{ sentence: 1, text: 'The buffer pool caches pages.' }, { sentence: 2, text: 'It never evicts pages.' }])
+  assert.equal(A.parseClaimSplit('not json', sentences).length, 2)
+  assert.deepEqual(A.sentenceMaxProbabilities([{ sentence: 1, text: 'a' }, { sentence: 1, text: 'b' }, { sentence: 2, text: 'c' }], [0.2, 0.7, 0.1], 2), [0.7, 0.1])
+  assert.deepEqual(A.claimSplitSchema(2).required, ['1', '2'])
+
+  const windows = A.passageWindows([{ excerpt: 'The buffer pool caches disk pages. It evicts the least recently used page. Dirty pages are written back first.' }])
+  assert.equal(windows.length, 3)
+  assert.equal(windows[0], 'The buffer pool caches disk pages. It evicts the least recently used page.')
+  assert.deepEqual(A.closestExcerpts(['a', 'b', 'c'], [[1, 0], [0, 1], [0.7, 0.7]], [[0, 1]], 2), ['b\nc'])
+
+  assert.ok(Math.abs(A.firstTokenNoProbability([{ token: 'No', logprob: 0, top_logprobs: [{ token: 'No', logprob: Math.log(0.6) }, { token: 'Yes', logprob: Math.log(0.2) }] }]) - 0.75) < 1e-9)
+  assert.equal(A.firstTokenNoProbability(undefined), 0.5)
+
+  const sources = [{ excerpt: 'The buffer pool caches disk pages in memory.' }]
+  assert.equal(A.unfamiliarShare('The buffer pool caches pages.', 'What is a buffer pool?', sources), 0)
+  assert.equal(A.unfamiliarShare('Pages are compressed with zstd.', 'What is a buffer pool?', sources), 2 / 3)
+
+  // The support score is 0.5 exactly at the cutoff and falls as the signals say "no".
+  const sure = A.combinedSupportScore({ lpBatch: 0.02, atomic: 0.02, window: 0.05, unfamiliar: 0 })
+  const doubtful = A.combinedSupportScore({ lpBatch: 0.9, atomic: 0.95, window: 0.8, unfamiliar: 0.5 })
+  assert.ok(sure > 0.5 && doubtful < 0.5)
+  assert.ok(A.combinedProblemScore({ lpBatch: 0.9, atomic: 0.95, window: 0.8, unfamiliar: 0.5 }) > A.combinedCutoff)
+})

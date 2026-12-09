@@ -1,6 +1,7 @@
 // Runs Verify answer against a real local model on the BuzzDB cases.
 //
 //   node tests/benchmarks/verify_answer_benchmark.mjs [ollama-model] [out.json]
+//   VERIFY_SPLIT=heldout limits the run to one split; VERIFY_CASES=n to the first n cases.
 //
 // Each case has a question, the passages retrieval should return plus known
 // distractors, and answers of several kinds. reference and paraphrase are
@@ -44,6 +45,7 @@ function verdictsWithoutQuoteCheck(raw, answerText) {
 const modelName = process.argv[2] ?? 'llama3.2'
 const outPath = process.argv[3] ?? `verify-benchmark-${modelName.replace(/[^a-z0-9.]+/gi, '_')}.json`
 const cases = JSON.parse(readFileSync(new URL('./buzzdb_verify_cases.json', import.meta.url), 'utf8'))
+  .filter((item) => !process.env.VERIFY_SPLIT || item.split === process.env.VERIFY_SPLIT)
   .slice(0, Number(process.env.VERIFY_CASES ?? Infinity))
 const correctKinds = new Set(['reference', 'paraphrase'])
 const model = { id: `ollama:${modelName}`, name: modelName, engine: 'ollama', status: 'ready', ollamaModelName: modelName, contextLength: 8192 }

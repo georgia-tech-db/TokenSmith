@@ -10,7 +10,10 @@ const cases = new Map(JSON.parse(readFileSync('tests/benchmarks/buzzdb_verify_ca
 
 // Real answers with their labels and the passages the answer was generated from.
 export function loadReal(split, limit = Infinity, offset = 0) {
-  const rows = JSON.parse(readFileSync('tests/benchmarks/buzzdb_real_answers.json', 'utf8')).answers
+  // split 'new': the round-6 answers (runs/runpod/new_answers.json), all of them.
+  const extra = { new: 'runs/runpod/new_answers.json', devx: 'runs/r7/devx_answers.json' }[split]
+  const rows = extra ? JSON.parse(readFileSync(extra, 'utf8')).map(r => ({ ...r, split }))
+    : JSON.parse(readFileSync('tests/benchmarks/buzzdb_real_answers.json', 'utf8')).answers
   const only = process.env.IDS ? new Set(process.env.IDS.split(',')) : undefined
   return rows.filter(r => (split === 'all' || r.split === split) && (!only || only.has(r.id))).slice(offset, offset + limit).map(r => {
     const c = cases.get(r.caseId)
@@ -19,8 +22,8 @@ export function loadReal(split, limit = Infinity, offset = 0) {
   })
 }
 
-export async function chat(messages, { format, num_predict = 400, num_ctx = 4096, temperature = 0, seed, logprobs = false, top_logprobs = 0 } = {}) {
-  const body = { model: MODEL, messages, stream: false, think: false, format,
+export async function chat(messages, { format, num_predict = 400, num_ctx = 4096, temperature = 0, seed, logprobs = false, top_logprobs = 0, think = false } = {}) {
+  const body = { model: MODEL, messages, stream: false, think, format,
     options: { temperature, num_ctx, num_predict, ...(seed !== undefined ? { seed } : {}) } }
   if (logprobs) Object.assign(body, { logprobs: true, top_logprobs })
   const r = await fetch(O + '/api/chat', { method: 'POST', body: JSON.stringify(body) }).then(r => r.json())

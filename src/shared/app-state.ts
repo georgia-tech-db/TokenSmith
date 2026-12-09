@@ -216,6 +216,10 @@ export interface ReviewClaim {
   // The reviewer's quote from those passages, checked to appear in them.
   evidence?: string
   note: string
+  // A support score in (0, 1) from the confidence pass: 1 - P(no) from the one-call
+  // check, or, for gemma4:e4b, the combined score (answer-review.ts), which equals 0.5
+  // at its cutoff. When present, the sentence is flagged when it is below 0.5.
+  supportedConfidence?: number
 }
 
 // A second pass by a generator model over one displayed answer. It is a review,

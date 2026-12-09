@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Loader2, ShieldCheck } from 'lucide-react'
 import type { AnswerReview as AnswerReviewData, ChatSource, ReviewClaim, ReviewVerdict } from '@shared/app-state'
 import { MessageText } from './MessageText'
+import { isReviewTestedModel } from '@shared/model-catalog'
 
 const groups: Array<{ verdict: ReviewVerdict; title: string }> = [
   { verdict: 'contradicted', title: 'Contradicted by the sources' },
@@ -17,9 +18,19 @@ const countLabels: Record<ReviewVerdict, string> = {
   background: 'background'
 }
 
+function groupOf(claim: ReviewClaim): ReviewVerdict {
+  // With a confidence score the flag follows it alone: that is the measured rule.
+  if (claim.supportedConfidence !== undefined) {
+    if (claim.verdict === 'background') return 'background'
+    if (claim.supportedConfidence >= 0.5) return 'supported'
+    return claim.verdict === 'contradicted' ? 'contradicted' : 'unsupported'
+  }
+  return claim.verdict
+}
+
 function reviewSummary(claims: ReviewClaim[]): string {
   return groups
-    .map(({ verdict }) => [verdict, claims.filter((claim) => claim.verdict === verdict).length] as const)
+    .map(({ verdict }) => [verdict, claims.filter((claim) => groupOf(claim) === verdict).length] as const)
     .filter(([, count]) => count > 0)
     .map(([verdict, count]) => `${count} ${countLabels[verdict]}`)
     .join(' · ')
@@ -54,14 +65,20 @@ export function AnswerReview({ review, onOpenSource }: {
         : `Checked by ${review.modelName}.`}
       {' '}This is a review, not a guarantee that the answer is correct.
     </p>
+    {!isReviewTestedModel(review.modelName) && <p className="answer-review-warning" role="note">
+      This check has only been tested with the Gemma 4 models TokenSmith recommends. With other models its
+      verdicts may be unreliable; llama3.2&apos;s were no better than chance.
+    </p>}
     {groups.map(({ verdict, title }) => {
-      const claims = review.claims.filter((claim) => claim.verdict === verdict)
+      const claims = review.claims.filter((claim) => groupOf(claim) === verdict)
       if (claims.length === 0) return null
       return <div className={`answer-review-group verdict-${verdict}`} key={verdict}>
         <h5>{title}</h5>
         <ul>
           {claims.map((claim) => <li key={claim.claim}>
             <p className="answer-review-claim">{claim.claim}</p>
+            {claim.supportedConfidence !== undefined && claim.verdict !== 'background' &&
+              <p className="answer-review-confidence">Support score {Math.round(claim.supportedConfidence * 100)}/100 (flagged below 50)</p>}
             {claim.evidence && <blockquote className="answer-review-evidence">{claim.evidence}</blockquote>}
             {claim.note && <p className="answer-review-note">{claim.note}</p>}
             {claim.passages.length > 0 && <div className="answer-review-passages">

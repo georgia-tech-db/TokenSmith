@@ -39,7 +39,8 @@ const designs = {
   // The design on the branch: one call, all sentences, all passages.
   async shipped(item) {
     const { reviewOllamaAnswer } = requireTranspiledTs('src/main/engine/ollama-service.ts')
-    const model = { id: 'ollama:' + MODEL, name: MODEL, engine: 'ollama', status: 'ready', ollamaModelName: MODEL, contextLength: 16384 }
+    const model = { id: 'ollama:' + MODEL, name: MODEL, engine: 'ollama', status: 'ready', ollamaModelName: MODEL, contextLength: 16384,
+      ...(process.env.OLLAMA ? { ollamaBaseUrl: process.env.OLLAMA } : {}) }
     const sources = item.passages.map(p => ({ title: p.title, locator: p.id, excerpt: p.text }))
     const review = await reviewOllamaAnswer({ question: item.question, answer: item.answer, sources, model,
       modelSettings: { contextLength: 16384, temperature: 0.2 } })
@@ -165,6 +166,239 @@ const designs = {
     }) }
   },
 
+  // lpBatch with sentences in reverse order; returns its own P(no) (averaging is done in scoring).
+  async lpBatchRev(item) {
+    const rev = { ...item, sentences: [...item.sentences].reverse() }
+    const out = await designs.lpBatch(rev)
+    return { calls: 1, sentences: [...out.sentences].reverse() }
+  },
+
+  // One call: per sentence a short reason, then yes/no; P(no) from the verdict token after each reason.
+  async lpBatchReason(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const entry = { type: 'object', properties: { reason: { type: 'string', maxLength: 200 }, verdict: { type: 'string', enum: ['yes', 'no'] } }, required: ['reason', 'verdict'] }
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), entry])), required: sentences.map(s => String(s.id)) }
+    const r = await chat([{ role: 'system', content: 'You check a tutor\'s answer against course passages. For each numbered sentence, first give a short reason saying what the passages say about it, then the verdict: "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages.' },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) }],
+    { format: schema, num_predict: 90 * sentences.length + 40, num_ctx: 8192, logprobs: true, top_logprobs: 5 })
+    // The verdict token is the first yes/no token after the tokens spelling "verdict".
+    const toks = r.logprobs ?? []
+    const verdicts = []
+    let armed = false, tail = ''
+    for (const t of toks) {
+      tail = (tail + t.token).slice(-12)
+      if (/verdict"\s*:\s*"?$/.test(tail)) { armed = true; continue }
+      if (armed && /^(yes|no)$/i.test(t.token.trim())) { verdicts.push(t); armed = false }
+    }
+    return { calls: 1, sentences: item.sentences.map((s, i) => {
+      const t = verdicts[i]
+      let y = 0, n = 0
+      for (const a of t?.top_logprobs ?? []) { const w = a.token.trim().toLowerCase(); if (w === 'yes') y += Math.exp(a.logprob); else if (w === 'no') n += Math.exp(a.logprob) }
+      const score = y + n ? n / (y + n) : 0.5
+      return { verdict: score > 0.5 ? 'unsupported' : 'supported', score, aligned: verdicts.length === item.sentences.length }
+    }) }
+  },
+
+  // Round 7. Batch yes/no with a custom instruction and passage order; P(the flagging answer).
+  async _batch(item, system, { reverse = false, flagWord = 'no' } = {}) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', enum: ['yes', 'no'] }])), required: sentences.map(s => String(s.id)) }
+    const ps = item.passages.map(p => p.text); if (reverse) ps.reverse()
+    const r = await chat([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify({ passages: ps.map((text, i) => ({ number: i + 1, text })), sentences }) }],
+      { format: schema, num_predict: 20 * sentences.length + 20, num_ctx: 8192, logprobs: true, top_logprobs: 5 })
+    const pno = designs._pno(r, sentences.length)
+    return { calls: 1, sentences: pno.map(p => { const score = flagWord === 'no' ? p : 1 - p; return { verdict: score > 0.5 ? 'unsupported' : 'supported', score } }) }
+  },
+  lpBatchPerm: (item) => designs._batch(item, 'You check a tutor\'s answer against course passages. For each numbered sentence, answer "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages.', { reverse: true }),
+  lpBeyond: (item) => designs._batch(item, 'You check a tutor\'s answer against course passages. For each numbered sentence, answer "yes" if it says anything the passages do not say or says something different from them (a different actor, reason, number, order or condition), and "no" if everything in it is stated by the passages or follows directly. Use only the passages.', { flagWord: 'yes' }),
+  // Quote first: the exact supporting words from the passages (or empty), then the verdict.
+  async lpQuote(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const entry = { type: 'object', properties: { quote: { type: 'string', maxLength: 200 }, verdict: { type: 'string', enum: ['yes', 'no'] } }, required: ['quote', 'verdict'] }
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), entry])), required: sentences.map(s => String(s.id)) }
+    const r = await chat([{ role: 'system', content: 'You check a tutor\'s answer against course passages. For each numbered sentence, first copy the exact words from the passages that support it (an empty string if no words do), then the verdict: "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages.' },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) }],
+    { format: schema, num_predict: 90 * sentences.length + 40, num_ctx: 8192, logprobs: true, top_logprobs: 5 })
+    const toks = r.logprobs ?? [], verdicts = []
+    let armed = false, tail = ''
+    for (const t of toks) {
+      tail = (tail + t.token).slice(-12)
+      if (/verdict"\s*:\s*"?$/.test(tail)) { armed = true; continue }
+      if (armed && /^(yes|no)$/i.test(t.token.trim())) { verdicts.push(t); armed = false }
+    }
+    let parsed = {}; try { parsed = JSON.parse(r.message.content) } catch {}
+    const passageText = item.passages.map(p => p.text).join(' ').toLowerCase().replace(/\s+/g, ' ')
+    return { calls: 1, sentences: item.sentences.map((s, i) => {
+      let y = 0, n = 0
+      for (const a of verdicts[i]?.top_logprobs ?? []) { const w = a.token.trim().toLowerCase(); if (w === 'yes') y += Math.exp(a.logprob); else if (w === 'no') n += Math.exp(a.logprob) }
+      const score = y + n ? n / (y + n) : 0.5
+      const quote = String(parsed[String(s.id)]?.quote ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+      return { verdict: score > 0.5 ? 'unsupported' : 'supported', score, quoteFound: quote.length > 8 && passageText.includes(quote.slice(0, 60)) ? 1 : 0, quoteLen: quote.length }
+    }) }
+  },
+
+  // Shared: P(no) per item from yes/no verdict tokens in order.
+  _pno(r, n) {
+    const v = (r.logprobs ?? []).filter(t => /^(yes|no)$/i.test(t.token.trim()))
+    return Array.from({ length: n }, (_, i) => { let y = 0, no = 0
+      for (const a of v[i]?.top_logprobs ?? []) { const w = a.token.trim().toLowerCase(); if (w === 'yes') y += Math.exp(a.logprob); else if (w === 'no') no += Math.exp(a.logprob) }
+      return y + no ? no / (y + no) : 0.5 })
+  },
+
+  // lpBatch with worked examples of subtle errors (not from BuzzDB) in the system prompt.
+  async lpBatchShots(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', enum: ['yes', 'no'] }])), required: sentences.map(s => String(s.id)) }
+    const system = [
+      'You check a tutor\'s answer against course passages. For each numbered sentence, answer "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages.',
+      'Be strict about details. Examples, for the passage "The librarian stamps each book when a member returns it, so overdue fines are computed at the desk.":',
+      '- "Books are stamped when they are returned." -> yes (paraphrase).',
+      '- "The member stamps each book when returning it." -> no (wrong actor).',
+      '- "Books are stamped so that the library can track popularity." -> no (reason not in the passage).',
+      '- "Stamping is essential for keeping the library efficient and organized." -> no (vague claim the passage does not make).',
+      '- "Overdue fines are computed at the desk." -> yes.'
+    ].join('\n')
+    const r = await chat([{ role: 'system', content: system },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) }],
+    { format: schema, num_predict: 20 * sentences.length + 20, num_ctx: 8192, logprobs: true, top_logprobs: 5 })
+    return { calls: 1, sentences: designs._pno(r, sentences.length).map(score => ({ verdict: score > 0.5 ? 'unsupported' : 'supported', score })) }
+  },
+
+  // Split each sentence into atomic claims, check every claim; sentence score = max claim P(no).
+  async atomic(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const splitSchema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string' } }])), required: sentences.map(s => String(s.id)) }
+    const r1 = await chat([{ role: 'system', content: 'Split each numbered sentence into 1 to 4 short, self-contained factual claims. Keep every detail: who does what, causes, numbers, negations. Replace pronouns with what they refer to. A sentence with one fact gives one claim. Return JSON.' },
+      { role: 'user', content: JSON.stringify({ sentences }) }], { format: splitSchema, num_predict: 120 * sentences.length + 40, num_ctx: 8192 })
+    const parts = JSON.parse(r1.message.content)
+    const claims = []; sentences.forEach(s => (parts[String(s.id)] ?? [s.text]).forEach(c => claims.push({ sid: s.id, text: c })))
+    const list = claims.map((c, i) => ({ id: i + 1, text: c.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(list.map(c => [String(c.id), { type: 'string', enum: ['yes', 'no'] }])), required: list.map(c => String(c.id)) }
+    const r2 = await chat([{ role: 'system', content: 'You check claims against course passages. For each numbered claim, answer "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages.' },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), claims: list }) }],
+    { format: schema, num_predict: 20 * list.length + 20, num_ctx: 8192, logprobs: true, top_logprobs: 5 })
+    const pno = designs._pno(r2, list.length)
+    return { calls: 2, sentences: sentences.map(s => { const score = Math.max(...claims.map((c, i) => c.sid === s.id ? pno[i] : -1)); return { verdict: score > 0.5 ? 'unsupported' : 'supported', score, ...(item._keepClaims ? { claims: claims.map((c, i) => ({ ...c, pno: pno[i] })).filter(c => c.sid === s.id).map(c => ({ text: c.text, pno: c.pno })) } : {}) } }) }
+  },
+  // atomic, also saving each claim and its P(no) (for checking claims with MiniCheck).
+  atomicX: (item) => designs.atomic({ ...item, _keepClaims: true }),
+
+  // lpBatch with gemma's thinking turned on before the constrained verdicts.
+  async lpBatchThink(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', enum: ['yes', 'no'] }])), required: sentences.map(s => String(s.id)) }
+    const r = await chat([{ role: 'system', content: 'You check a tutor\'s answer against course passages. For each numbered sentence, answer "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages. Think carefully about each detail first.' },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) }],
+    { format: schema, num_predict: 4000, num_ctx: 12288, logprobs: true, top_logprobs: 5, think: true })
+    return { calls: 1, sentences: designs._pno(r, sentences.length).map(score => ({ verdict: score > 0.5 ? 'unsupported' : 'supported', score })) }
+  },
+
+  // lpBatchThink with the alignment fixed: logprobs include the thinking tokens, so read
+  // the verdict tokens only after the answer JSON starts (the last "{" token onward).
+  async lpThink(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', enum: ['yes', 'no'] }])), required: sentences.map(s => String(s.id)) }
+    const r = await chat([{ role: 'system', content: 'You check a tutor\'s answer against course passages. For each numbered sentence, answer "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Use only the passages. Check every detail (actor, direction, order, number, reason) against the passages.' },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) }],
+    { format: schema, num_predict: 6000, num_ctx: 12288, logprobs: true, top_logprobs: 5, think: true })
+    const toks = r.logprobs ?? []
+    let start = toks.length - 1; while (start > 0 && !toks[start].token.includes('{')) start--
+    const v = toks.slice(start).filter(t => /^(yes|no)$/i.test(t.token.trim()))
+    const ok = v.length === sentences.length
+    return { calls: 1, aligned: ok, sentences: sentences.map((_, i) => { let y = 0, no = 0
+      for (const a of v[i]?.top_logprobs ?? []) { const w = a.token.trim().toLowerCase(); if (w === 'yes') y += Math.exp(a.logprob); else if (w === 'no') no += Math.exp(a.logprob) }
+      const score = y + no ? no / (y + no) : 0.5; return { verdict: score > 0.5 ? 'unsupported' : 'supported', score } }) }
+  },
+
+  // Citation task: for each sentence, the number of the passage that states it, or 0 if none.
+  // Score = P("0") from the token logprobs (mass on "0" over mass on all valid numbers).
+  async lpCite(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const opts = ['0', ...item.passages.map((_, i) => String(i + 1))]
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', enum: opts }])), required: sentences.map(s => String(s.id)) }
+    const r = await chat([{ role: 'system', content: 'You check a tutor\'s answer against numbered course passages. For each numbered sentence, give the number of the passage whose words state it (or from which it follows directly). Give 0 if no passage states it, if a passage says something different, or if it only sounds true from general knowledge. Use only the passages.' },
+      { role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) }],
+    { format: schema, num_predict: 20 * sentences.length + 20, num_ctx: 8192, logprobs: true, top_logprobs: 8 })
+    const toks = (r.logprobs ?? []).filter(t => opts.includes(t.token.trim()) && !/"\s*$/.test(t.token))
+    // Keep only value tokens: a number token that follows a ': "' (skip the key tokens).
+    const all = r.logprobs ?? [], vals = []
+    let tail = ''
+    for (const t of all) { if (/:\s*"$/.test(tail) && opts.includes(t.token.trim())) vals.push(t); tail = (tail + t.token).slice(-6) }
+    return { calls: 1, aligned: vals.length === sentences.length, sentences: sentences.map((_, i) => { let z = 0, tot = 0
+      for (const a of vals[i]?.top_logprobs ?? []) { const w = a.token.trim(); if (opts.includes(w)) { tot += Math.exp(a.logprob); if (w === '0') z += Math.exp(a.logprob) } }
+      const score = tot ? z / tot : 0.5; return { verdict: score > 0.5 ? 'unsupported' : 'supported', score } }) }
+  },
+
+  // lpBatch against each passage alone; score = min over passages of P(no) (best single passage).
+  async lpPer(item) {
+    const per = []
+    for (const p of item.passages) per.push((await designs.lpBatch({ ...item, passages: [p] })).sentences.map(s => s.score))
+    return { calls: item.passages.length, sentences: item.sentences.map((_, i) => { const v = per.map(a => a[i]); const score = Math.min(...v)
+      return { verdict: score > 0.5 ? 'unsupported' : 'supported', score, meanPer: v.reduce((a, b) => a + b, 0) / v.length } }) }
+  },
+
+  // Granite Guardian 3 (2B) groundedness risk per sentence: P("Yes" = ungrounded) from first-token logprobs.
+  async guardian(item) {
+    const ctx = item.passages.map(p => p.text).join('\n\n'), out = []
+    for (const s of item.sentences) {
+      const r = await fetch((process.env.OLLAMA ?? 'http://localhost:11434') + '/api/chat', { method: 'POST', body: JSON.stringify({ model: 'granite3-guardian:2b', stream: false,
+        messages: [{ role: 'system', content: 'groundedness' }, { role: 'context', content: ctx }, { role: 'assistant', content: s.text }],
+        options: { temperature: 0, num_predict: 1, num_ctx: 8192 }, logprobs: true, top_logprobs: 10 }) }).then(r => r.json())
+      if (r.error) throw new Error(r.error)
+      let y = 0, n = 0
+      for (const a of r.logprobs?.[0]?.top_logprobs ?? []) { const w = a.token.trim().toLowerCase(); if (w === 'yes') y += Math.exp(a.logprob); else if (w === 'no') n += Math.exp(a.logprob) }
+      const score = y + n ? y / (y + n) : 0.5; out.push({ verdict: score > 0.5 ? 'unsupported' : 'supported', score })
+    }
+    return { calls: item.sentences.length, sentences: out }
+  },
+
+  // Decontextualize: rewrite each sentence to stand alone (resolve "this", "it", headings), then lpBatch.
+  async decon(item) {
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', maxLength: 400 }])), required: sentences.map(s => String(s.id)) }
+    const r1 = await chat([{ role: 'system', content: 'Rewrite each numbered sentence of this answer so it can be understood on its own: replace pronouns and words like "this" or "it" with what they refer to, and add the subject from a heading if needed. Do not add, drop or change any claim. Return JSON.' },
+      { role: 'user', content: JSON.stringify({ question: item.question, sentences }) }], { format: schema, num_predict: 120 * sentences.length + 40, num_ctx: 8192 })
+    const j = JSON.parse(r1.message.content)
+    const out = await designs.lpBatch({ ...item, sentences: item.sentences.map(s => ({ ...s, text: j[String(s.id)] || s.text })) })
+    return { calls: 2, sentences: out.sentences }
+  },
+
+  // lpBatch with two labeled training answers as worked example turns (in-domain few-shot).
+  // Donors: DONORS="id1,id2" from devx; their questions must be excluded when scoring.
+  async lpShotsIn(item) {
+    if (!designs._donors) {
+      const { readFileSync } = await import('node:fs')
+      const ag = JSON.parse(readFileSync('runs/r7/relabel_devx/agreed.json', 'utf8')), ids = process.env.IDS; delete process.env.IDS; const all = loadReal('devx'); if (ids) process.env.IDS = ids
+      designs._donors = (process.env.DONORS ?? 'page_size_tradeoff#5,wal_write_ordering#4').split(',').map(id => {
+        const it = all.find(x => x.id === id), lab = ag[id]; const ss = it.sentences.filter(s => lab[String(s.id)])
+        return { user: JSON.stringify({ passages: it.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences: ss.map(s => ({ id: s.id, text: s.text })) }),
+          assistant: JSON.stringify(Object.fromEntries(ss.map(s => [String(s.id), lab[String(s.id)] === 'supported' ? 'yes' : 'no']))) }
+      })
+    }
+    const sentences = item.sentences.map(s => ({ id: s.id, text: s.text }))
+    const schema = { type: 'object', properties: Object.fromEntries(sentences.map(s => [String(s.id), { type: 'string', enum: ['yes', 'no'] }])), required: sentences.map(s => String(s.id)) }
+    const msgs = [{ role: 'system', content: 'You check a tutor\'s answer against course passages. For each numbered sentence, answer "yes" if the passages state it or it follows directly, and "no" if the passages say something different or do not say it. Vague or general claims the passages never make get "no". Use only the passages.' }]
+    for (const d of designs._donors) msgs.push({ role: 'user', content: d.user }, { role: 'assistant', content: d.assistant })
+    msgs.push({ role: 'user', content: JSON.stringify({ passages: item.passages.map((p, i) => ({ number: i + 1, text: p.text })), sentences }) })
+    const r = await chat(msgs, { format: schema, num_predict: 20 * sentences.length + 20, num_ctx: 16384, logprobs: true, top_logprobs: 5 })
+    return { calls: 1, sentences: designs._pno(r, sentences.length).map(score => ({ verdict: score > 0.5 ? 'unsupported' : 'supported', score })) }
+  },
+
+  // One call per sentence with ALL passages (no window retrieval); yes/no logprob.
+  async lpAll(item, { shots = false } = {}) {
+    const passages = item.passages.map((p, i) => `[${i + 1}] ${p.text}`).join('\n\n')
+    const sys = 'You check one statement from a tutor\'s answer against course passages. Use only the passages, not your own knowledge.' + (shots ? '\nBe strict about details. For the passage "The librarian stamps each book when a member returns it": "Books are stamped when returned" is supported; "The member stamps each book" is not (wrong actor); "Books are stamped to track popularity" is not (reason not given); "Stamping keeps the library efficient" is not (claim not made).' : '')
+    const sentences = []
+    for (const s of item.sentences) {
+      const r = await chat([{ role: 'system', content: sys }, { role: 'user', content: `Passages:\n${passages}\n\nQuestion the tutor answered: ${item.question}\n\nStatement: ${s.text}\n\nDo the passages state this statement or does it follow directly from them? Answer Yes or No.` }],
+        { num_predict: 1, num_ctx: 8192, logprobs: true, top_logprobs: 10 })
+      const score = 1 - pYes(r)
+      sentences.push({ verdict: score > 0.5 ? 'unsupported' : 'supported', score })
+    }
+    return { calls: item.sentences.length, sentences }
+  },
+  lpAllShots: (item) => designs.lpAll(item, { shots: true }),
+
   // No model: the share of the sentence's content words that appear nowhere in the
   // passages, and the best embedding similarity to a passage window.
   async lexical(item) {
@@ -189,7 +423,7 @@ for (const item of items) {
   if (done.has(item.id)) continue
   const t = performance.now()
   let res
-  try { res = await fn(item) } catch (e) { console.log(item.id, 'ERROR', e.message); continue }
+  try { res = await fn(item) } catch (e) { console.log(item.id, 'ERROR', e.message, process.env.DEBUG ? e.stack : ''); continue }
   const ms = Math.round(performance.now() - t)
   results.push({ id: item.id, label: item.label, wrong: (item.wrongSentences ?? []).map(w => w.id), ms, ...res,
     texts: item.sentences.map(s => s.text) })

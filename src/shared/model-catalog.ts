@@ -32,3 +32,11 @@ export const localModelCatalog: LocalModelProfile[] = [
     artifactSizeBytes: 19_000_000_000, maximumContextTokens: 262_144
   }
 ]
+
+// Verify answer was measured with gemma4:e4b, the smallest model in the catalog
+// (tests/benchmarks/verify_experiments/FINDINGS.md). With llama3.2 its verdicts were no better
+// than chance, so any model outside the catalog gets a warning on the review.
+export function isReviewTestedModel(modelName: string): boolean {
+  const name = modelName.trim().toLowerCase().replace(/:latest$/, '')
+  return localModelCatalog.some((model) => model.id === name)
+}

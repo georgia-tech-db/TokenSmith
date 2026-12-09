@@ -10,9 +10,10 @@ const { runOllamaStudyEngine } = requireTranspiledTs('src/main/engine/ollama-ser
 const out = process.argv[2]
 const seeds = (process.argv[3] ?? '1,2,3').split(',').map(Number)
 const cases = JSON.parse(readFileSync('tests/benchmarks/buzzdb_verify_cases.json', 'utf8'))
+  .filter(item => !process.env.SPLIT || item.split === process.env.SPLIT)
 const modelName = process.env.MODEL ?? 'llama3.2'
 const model = { id: 'gen', name: modelName, ollamaModelName: modelName, engine: 'ollama', source: 'ollama',
-  role: 'generator', status: 'ready', contextLength: 8192 }
+  role: 'generator', status: 'ready', contextLength: 8192, ollamaBaseUrl: process.env.OLLAMA }
 // Same generation settings as tests/benchmarks/buzzdb_reasoning.mjs.
 const modelSettings = { contextLength: 8192, maxLength: 1536, temperature: 0.7, topP: 0.4,
   topK: 40, minP: 0, repeatPenalty: 1.18, reasoningMode: 'off', systemMessage: '' }
