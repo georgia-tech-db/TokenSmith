@@ -124,11 +124,23 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
   panelId: string
   answerReadyMs?: number
 }) {
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [expandedDescriptions, setExpandedDescriptions] = useState<Set<string>>(() => new Set())
   const { text, breakdown } = plan
   const hasAnswerTime = typeof answerReadyMs === 'number' && Number.isFinite(answerReadyMs) && answerReadyMs >= 0
   const allStageKeys = stageKeys(breakdown.stages)
   const allDescriptionsOpen = allStageKeys.length > 0 && allStageKeys.every((key) => expandedDescriptions.has(key))
+  const detailsId = `${panelId}-details`
+  const breakdownId = `${panelId}-breakdown`
+  const slowestLabel = breakdown.bottleneck?.substageLabel ?? breakdown.bottleneck?.label
+  const slowestDuration = breakdown.bottleneck?.substageDurationLabel ?? breakdown.bottleneck?.durationLabel
+  const summaryLines = [
+    hasAnswerTime ? `Answer ready in ${formatDuration(answerReadyMs!)}.` : `Measured stages took ${breakdown.totalDurationLabel}.`,
+    ...(slowestLabel && slowestDuration ? [
+      `Slowest part: ${slowestLabel} (${slowestDuration}).`
+    ] : [])
+  ]
 
   function toggleDescription(key: string) {
     setExpandedDescriptions((current) => {
@@ -149,8 +161,17 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
   return (
     <div className="query-plan">
       <div className="query-plan-body" id={panelId} role="region" aria-label="Query plan">
-        <p className="query-plan-note">Time spent preparing this answer. Measured stages include background follow-up suggestions; answer ready time ends when the answer appears.</p>
         <div className="query-plan-top-row">
+          <div className="query-plan-summary" aria-label="Query plan summary">
+            {summaryLines.map((line) => <p key={line}>{line}</p>)}
+          </div>
+          <button type="button" className="query-plan-disclosure-btn" aria-expanded={detailsOpen} aria-controls={detailsId}
+            onClick={() => setDetailsOpen((value) => !value)}>
+            <span>{detailsOpen ? 'Less details' : 'More details'}</span>
+          </button>
+        </div>
+
+        <div className="query-plan-details" id={detailsId} hidden={!detailsOpen}>
           <dl className="query-plan-totals">
             <div>
               <dt>Measured stages</dt>
@@ -174,71 +195,72 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
               </div>
             )}
           </dl>
-          <button
-            type="button"
-            className="query-plan-explain-all-btn"
-            aria-pressed={allDescriptionsOpen}
-            onClick={toggleAllDescriptions}
-          >
-            <span className="query-plan-info-icon-inline" aria-hidden="true">i</span>
-            <span>{allDescriptionsOpen ? 'Hide stage guides' : 'Explain all stages'}</span>
-          </button>
+          {breakdown.barSegments.length > 0 && (
+            <div className="query-plan-bar-container query-plan-summary-bar-container">
+              <div
+                className="query-plan-stacked-bar"
+                role="img"
+                aria-label={`Horizontal stacked latency bar. Bottleneck: ${breakdown.bottleneck?.label ?? 'none'}`}
+              >
+                {breakdown.barSegments.map((segment) => (
+                  <span
+                    key={segment.key}
+                    aria-hidden="true"
+                    className={`query-plan-bar-segment ${stageToneClass(segment)}`}
+                    style={{
+                      flex: `0 0 ${segment.widthPercent}%`
+                    }}
+                    title={`${segment.label}: ${segment.durationLabel} (${segment.percentLabel})${segment.isBottleneck ? ' — Bottleneck' : ''}`}
+                    aria-label={`${segment.label}: ${segment.durationLabel} (${segment.percentLabel})${segment.isBottleneck ? ', bottleneck' : ''}`}
+                  />
+                ))}
+              </div>
+              <div className="query-plan-bar-legend query-plan-summary-legend" aria-label="Stage legend">
+                {breakdown.barSegments.map((segment) => (
+                  <span
+                    key={segment.key}
+                    className={`query-plan-legend-item ${segment.isBottleneck ? 'is-bottleneck' : ''}`}
+                  >
+                    <span className={`query-plan-stage-swatch ${stageToneClass(segment)}`} aria-hidden="true" />
+                    <span className="query-plan-legend-label">{segment.label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-
-        {breakdown.barSegments.length > 0 && (
-          <div className="query-plan-bar-container">
-            <div
-              className="query-plan-stacked-bar"
-              role="img"
-              aria-label={`Horizontal stacked latency bar. Bottleneck: ${breakdown.bottleneck?.label ?? 'none'}`}
+        <button type="button" className="query-plan-disclosure-btn" aria-expanded={breakdownOpen} aria-controls={breakdownId}
+          onClick={() => setBreakdownOpen((value) => !value)}>
+          <span>{breakdownOpen ? 'Hide stage breakdown' : 'Show stage breakdown'}</span>
+        </button>
+        <div className="query-plan-breakdown" id={breakdownId} hidden={!breakdownOpen}>
+          <div className="query-plan-details-actions">
+            <button
+              type="button"
+              className="query-plan-explain-all-btn"
+              aria-pressed={allDescriptionsOpen}
+              onClick={toggleAllDescriptions}
             >
-              {breakdown.barSegments.map((segment) => (
-                <span
-                  key={segment.key}
-                  aria-hidden="true"
-                  className={`query-plan-bar-segment ${stageToneClass(segment)}`}
-                  style={{
-                    flex: `0 0 ${segment.widthPercent}%`
-                  }}
-                  title={`${segment.label}: ${segment.durationLabel} (${segment.percentLabel})${segment.isBottleneck ? ' — Bottleneck' : ''}`}
-                  aria-label={`${segment.label}: ${segment.durationLabel} (${segment.percentLabel})${segment.isBottleneck ? ', bottleneck' : ''}`}
-                />
-              ))}
-            </div>
-            <div className="query-plan-bar-legend" aria-label="Stage time legend">
-              {breakdown.barSegments.map((segment) => (
-                <button
-                  key={segment.key}
-                  type="button"
-                  className={`query-plan-legend-item ${segment.isBottleneck ? 'is-bottleneck' : ''}`}
-                  onClick={() => toggleDescription(segment.key)}
-                  title={`Click to view description for ${segment.label}`}
-                >
-                  <span className={`query-plan-stage-swatch ${stageToneClass(segment)}`} aria-hidden="true" />
-                  <span className="query-plan-legend-label">{segment.label}</span>
-                  <span className="query-plan-legend-time">{segment.durationLabel}</span>
-                </button>
-              ))}
-            </div>
+              <span className="query-plan-info-icon-inline" aria-hidden="true">i</span>
+              <span>{allDescriptionsOpen ? 'Hide stage guides' : 'Explain all stages'}</span>
+            </button>
           </div>
-        )}
-
-        <div className="query-plan-stages" aria-label="Answer generation stages">
-          {breakdown.stages.map((stage) => (
-            <StageRow
-              key={stage.key}
-              item={stage}
-              expandedDescriptions={expandedDescriptions}
-              onToggleDescription={toggleDescription}
-              panelId={panelId}
-            />
-          ))}
+          <div className="query-plan-stages" aria-label="Answer generation stages">
+            {breakdown.stages.map((stage) => (
+              <StageRow
+                key={stage.key}
+                item={stage}
+                expandedDescriptions={expandedDescriptions}
+                onToggleDescription={toggleDescription}
+                panelId={panelId}
+              />
+            ))}
+          </div>
+          <details className="query-plan-raw-details">
+            <summary>Raw execution trace</summary>
+            <pre className="query-plan-text">{text}</pre>
+          </details>
         </div>
-
-        <details className="query-plan-raw-details">
-          <summary>Raw execution trace</summary>
-          <pre className="query-plan-text">{text}</pre>
-        </details>
       </div>
     </div>
   )
