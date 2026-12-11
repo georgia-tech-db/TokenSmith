@@ -13,7 +13,11 @@ import type {
   EngineQuestionSuggestionRequest,
   EngineQuestionSuggestionResponse
 } from '../../shared/engine'
-import type { EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
+import type { EngineAnswerReviewRequest, EngineAnswerReviewResponse, EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
+import { answerConfidenceMessages, answerConfidenceSchema, answerReviewMessages, answerReviewSchema, answerSentences, claimCheckMessages,
+  claimSplitMessages, claimSplitOutputTokens, claimSplitSchema, closestExcerpts, combinedSupportScore, confidenceOutputTokens,
+  firstTokenNoProbability, notSupportedProbabilities, parseAnswerReview, parseClaimSplit, passageWindows, reviewOutputTokens,
+  sentenceMaxProbabilities, unfamiliarShare, windowCheckMessages, withConfidence, type TokenLogprob } from './answer-review'
 import { answerReasoningSettings, reasoningMode } from '../../shared/reasoning'
 import { effectiveContextLength, localContextForTokens, usesAutomaticContext } from '../../shared/model-context'
 import { withModelContextMetadata } from './model-context-metadata'
@@ -92,6 +96,7 @@ interface OllamaChatResponse {
     content?: string
     thinking?: string
   }
+  logprobs?: TokenLogprob[]
 }
 
 interface OllamaPullResponse {
@@ -863,6 +868,7 @@ interface OllamaCompletionOverrides {
   thinking?: boolean
   signal?: AbortSignal
   onComplete?: (payload: OllamaChatResponse) => void
+  topLogprobs?: number
 }
 
 async function requestOllamaChatCompletion(
@@ -896,7 +902,8 @@ async function requestOllamaChatCompletion(
         },
         ...(overrides.format ? { format: overrides.format } : {}),
         stream: false,
-        think: overrides.thinking ?? false
+        think: overrides.thinking ?? false,
+        ...(overrides.topLogprobs ? { logprobs: true, top_logprobs: overrides.topLogprobs } : {})
       }),
       signal: overrides.signal ? AbortSignal.any([overrides.signal, timeout]) : timeout
     })
@@ -1061,6 +1068,116 @@ export async function resolveOllamaChatQuestion(request: EngineQuestionRewriteRe
       error: errorMessage(error, 'Question rewrite failed.')
     })
     throw error
+  }
+}
+
+export async function reviewOllamaAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
+  assertOllamaModel(request.model)
+  const started = performance.now()
+  const baseUrl = request.model.ollamaBaseUrl || defaultOllamaBaseUrl
+  const runtime = await requestWithOllamaRuntimeContext(request, baseUrl, request.model.ollamaModelName)
+  const messages = answerReviewMessages(runtime)
+  const text = await runOllamaChatCompletion(baseUrl, request.model.ollamaModelName, messages, runtime.modelSettings, {
+    maxTokens: reviewOutputTokens(runtime), temperature: 0, signal,
+    format: answerReviewSchema(answerSentences(request.answer).length, request.sources.length)
+  })
+  const durationMs = Math.round(performance.now() - started)
+  try {
+    const parsed = parseAnswerReview(text, request.answer, request.sources)
+    const probabilities = await ollamaNotSupportedProbabilities(runtime, baseUrl, request.model.ollamaModelName, signal)
+    const combined = probabilities && combinedConfidenceModel(request.model.ollamaModelName)
+      ? await ollamaCombinedSupportScores(runtime, baseUrl, request.model.ollamaModelName, probabilities, signal) : undefined
+    // withConfidence stores 1 - p; the combined score is already a support score.
+    const review = withConfidence(parsed, combined ? combined.map((score) => 1 - score) : probabilities)
+    const totalMs = Math.round(performance.now() - started)
+    writeTokenSmithLog('answer_review', {
+      modelName: request.model.ollamaModelName, question: request.question, rawResponse: text, review, durationMs: totalMs
+    })
+    return { ...review, modelName: request.model.ollamaModelName, durationMs: totalMs }
+  } catch (error) {
+    writeTokenSmithLog('answer_review_error', {
+      modelName: request.model.ollamaModelName, rawResponse: text, error: errorMessage(error, 'Answer review failed.')
+    })
+    throw error
+  }
+}
+
+// The confidence pass. A failure here keeps the review and drops the scores, so a
+// student still sees the verdicts; the log records why.
+async function ollamaNotSupportedProbabilities(
+  request: EngineAnswerReviewRequest, baseUrl: string, modelName: string, signal?: AbortSignal
+): Promise<number[] | undefined> {
+  const count = answerSentences(request.answer).length
+  try {
+    const payload = await requestOllamaChatCompletion(baseUrl, modelName, answerConfidenceMessages(request), request.modelSettings, {
+      maxTokens: confidenceOutputTokens(count), temperature: 0, format: answerConfidenceSchema(count), topLogprobs: 5, signal
+    })
+    const probabilities = notSupportedProbabilities(payload.logprobs, count)
+    if (!probabilities) writeTokenSmithLog('answer_confidence_unreadable', { modelName, sentences: count, rawResponse: payload.message?.content })
+    return probabilities
+  } catch (error) {
+    if (signal?.aborted) throw error
+    writeTokenSmithLog('answer_confidence_error', { modelName, error: errorMessage(error, 'Confidence pass failed.') })
+    return undefined
+  }
+}
+
+// The combiner was fitted on gemma4:e4b only. Other models keep the one-call score.
+function combinedConfidenceModel(modelName: string): boolean {
+  return modelName.trim().toLowerCase().replace(/:latest$/, '') === 'gemma4:e4b'
+}
+
+async function ollamaEmbed(baseUrl: string, input: string[], signal?: AbortSignal): Promise<number[][]> {
+  const response = await fetch(`${baseUrl}/api/embed`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: recommendedOllamaEmbeddingModel, input }), signal
+  })
+  if (!response.ok) throw new Error(`Could not embed with ${recommendedOllamaEmbeddingModel} (HTTP ${response.status}).`)
+  const payload = await response.json() as { embeddings?: number[][] }
+  if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== input.length) throw new Error('The embedding response was incomplete.')
+  return payload.embeddings
+}
+
+// The combined confidence (answer-review.ts): a claim-split check (2 calls), one
+// short call per sentence against its closest passage windows, and the word
+// familiarity share, combined with the one-call P(no). Any failure falls back to
+// the one-call score, and the log records why.
+async function ollamaCombinedSupportScores(
+  request: EngineAnswerReviewRequest, baseUrl: string, modelName: string, lpBatch: number[], signal?: AbortSignal
+): Promise<number[] | undefined> {
+  const sentences = answerSentences(request.answer)
+  try {
+    const split = await runOllamaChatCompletion(baseUrl, modelName, claimSplitMessages(request), request.modelSettings, {
+      maxTokens: claimSplitOutputTokens(sentences.length), temperature: 0, format: claimSplitSchema(sentences.length), signal
+    })
+    const claims = parseClaimSplit(split, sentences)
+    const checked = await requestOllamaChatCompletion(baseUrl, modelName, claimCheckMessages(request, claims), request.modelSettings, {
+      maxTokens: confidenceOutputTokens(claims.length), temperature: 0, format: answerConfidenceSchema(claims.length), topLogprobs: 5, signal
+    })
+    const claimProbabilities = notSupportedProbabilities(checked.logprobs, claims.length)
+    if (!claimProbabilities) throw new Error('The claim check could not be lined up with the claims.')
+    const atomic = sentenceMaxProbabilities(claims, claimProbabilities, sentences.length)
+
+    const windows = passageWindows(request.sources)
+    if (windows.length === 0) throw new Error('The passages have no sentences to compare against.')
+    const windowVectors = await ollamaEmbed(baseUrl, windows.map((text) => `search_document: ${text}`), signal)
+    const sentenceVectors = await ollamaEmbed(baseUrl, sentences.map((sentence) => `search_query: ${sentence.text}`), signal)
+    const excerpts = closestExcerpts(windows, windowVectors, sentenceVectors, 3)
+    const windowScores: number[] = []
+    for (const [index, sentence] of sentences.entries()) {
+      const payload = await requestOllamaChatCompletion(baseUrl, modelName, windowCheckMessages(excerpts[index], sentence.text), request.modelSettings, {
+        maxTokens: 1, temperature: 0, topLogprobs: 10, signal
+      })
+      windowScores.push(firstTokenNoProbability(payload.logprobs))
+    }
+    return sentences.map((sentence, index) => combinedSupportScore({
+      lpBatch: lpBatch[index], atomic: atomic[index], window: windowScores[index],
+      unfamiliar: unfamiliarShare(sentence.text, request.question, request.sources)
+    }))
+  } catch (error) {
+    if (signal?.aborted) throw error
+    writeTokenSmithLog('answer_combined_confidence_error', { modelName, error: errorMessage(error, 'Combined confidence failed.') })
+    return undefined
   }
 }
 
