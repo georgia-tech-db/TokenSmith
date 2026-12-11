@@ -1,3 +1,4 @@
+import { exportViaContainer } from './selected-file-export'
 import { createRequire } from 'node:module'
 import { setPythonFileAccess } from './python/file-access'
 import { practiceRecordFilename } from '../shared/practice-file'
@@ -6,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { withModelLoadingProgress } from './engine/model-loading'
 import { createBookPreparation } from './collections/book-preparation'
 import { SecurityScopedFiles } from './security-scoped-files'
-import type { OpenDialogOptions, SaveDialogOptions } from 'electron'
+import type { OpenDialogOptions, SaveDialogOptions, SaveDialogReturnValue } from 'electron'
 import { isMacAppStore } from './distribution'
 import { createStateWriter } from './atomic-state'
 import { materialCollectionId } from '../shared/collections'
@@ -98,8 +99,12 @@ async function openFileDialog(options: OpenDialogOptions) {
 }
 async function saveFileDialog(options: SaveDialogOptions) {
   const result = await dialog.showSaveDialog({ ...options, securityScopedBookmarks: isMacAppStore() })
-  if (!result.canceled && result.filePath && selectedFiles) await selectedFiles.remember([result.filePath], result.bookmark ? [result.bookmark] : [])
   return result
+}
+async function withSaveAccess(result: SaveDialogReturnValue, write: () => Promise<void>): Promise<void> {
+  // A new save destination does not exist yet, so it cannot be bookmarked for a worker.
+  const stop = isMacAppStore() && result.bookmark ? app.startAccessingSecurityScopedResource(result.bookmark) : undefined
+  try { await write() } finally { stop?.() }
 }
 app.on('will-quit', () => selectedFiles?.close())
 
@@ -531,7 +536,7 @@ app.whenReady().then(async () => {
     const result = await saveFileDialog({ title: 'Save practice record',
       defaultPath: practiceRecordFilename, filters: [{ name: 'JSON', extensions: ['json'] }] })
     if (result.canceled || !result.filePath) return false
-    await writeFile(result.filePath, content, 'utf8')
+    await withSaveAccess(result, () => writeFile(result.filePath!, content, 'utf8'))
     return true
   })
   ipcMain.handle('state:save', (_event, state: AppStateSnapshot) => saveAppState(state))
@@ -617,7 +622,10 @@ app.whenReady().then(async () => {
     if (result.canceled || !result.filePath) return false
     if (bookPreparation.isCollectionIndexing(id)) throw new Error('Finish or pause document indexing before exporting. Topic extraction can continue during export.')
     const destination = isMacAppStore() || result.filePath.toLowerCase().endsWith('.tokensmith') ? result.filePath : `${result.filePath}.tokensmith`
-    await exportLibraryWithPython(id, destination)
+    await withSaveAccess(result, async () => {
+      if (isMacAppStore()) await exportViaContainer(app.getPath('userData'), destination, path => exportLibraryWithPython(id, path))
+      else await exportLibraryWithPython(id, destination)
+    })
     return true
   })
   ipcMain.handle('libraries:import', async () => {
