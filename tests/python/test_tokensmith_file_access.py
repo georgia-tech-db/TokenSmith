@@ -40,7 +40,11 @@ class FileAccessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             document = root / 'new.md'
-            document.write_text('A B-tree stores sorted keys for efficient range scans.')
+            document.write_text(
+                'A B-tree stores sorted keys for efficient range scans. '
+                'The database follows links between adjacent leaves to read a range of keys. '
+                'Each internal node guides the search toward the first matching leaf.'
+            )
             payload = {'path': str(document), 'materialId': 'new-document',
                        'userDataPath': str(root / 'library'), 'preparation': {'mode': 'basic'}}
             requests = [
