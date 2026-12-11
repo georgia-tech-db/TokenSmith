@@ -40,7 +40,10 @@
     "test:unit:renderer": "vitest run",
     "test:coverage:node": "c8 node --test tests/unit/typescript/*.test.mjs",
     "test:coverage:renderer": "vitest run --coverage",
-    "typecheck:renderer-tests": "tsc --noEmit -p tsconfig.renderer-tests.json"
+    "typecheck:renderer-tests": "tsc --noEmit -p tsconfig.renderer-tests.json",
+    "package:mas": "node scripts/package-mac.mjs --mas",
+    "package:mas:unsigned": "node scripts/package-mac.mjs --mas-unsigned",
+    "test:mas:ui": "node tests/ui/mas-setup-check.mjs"
   },
   "dependencies": {
     "katex": "^0.16.47",
@@ -71,6 +74,9 @@
     "playwright": "1.62.1",
     "typescript": "^6.0.3",
     "vite": "^7.3.3",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "@electron/get": "^2.0.3",
+    "@electron/osx-sign": "^2.7.2",
+    "extract-zip": "^2.0.1"
   }
 }
