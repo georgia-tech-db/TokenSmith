@@ -551,7 +551,7 @@ function createPythonWorker() {
       id,
       command,
       payload,
-      ...pythonFileAccess()
+      ...pythonFileAccess(payload)
     }
 
     return new Promise<T>((resolve, reject) => {
@@ -652,7 +652,7 @@ function isolatedIndexRequest<T>(payload: PythonRequest['payload'], timeoutMs: n
       child.stderr.on('data', () => { /* Worker logs directly to its configured log file. */ })
       child.once('error', error => finish(error))
       child.once('exit', () => { if (!settled) finish(new Error('The preparation worker stopped. Resume to continue.')) })
-      child.stdin.end(JSON.stringify({ id: materialId, command: 'index_material', payload, ...pythonFileAccess() }) + '\n')
+      child.stdin.end(JSON.stringify({ id: materialId, command: 'index_material', payload, ...pythonFileAccess(payload) }) + '\n')
     })
   }
   const result = indexingQueue.then(run).finally(() => { if (indexingJobs.get(materialId) === stop) indexingJobs.delete(materialId) })

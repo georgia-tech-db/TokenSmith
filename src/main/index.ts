@@ -511,7 +511,7 @@ app.whenReady().then(async () => {
       path => console.warn(`Select this file or folder again to restore access: ${path}`),
       path => bridge.createBookmark(path).toString('base64'))
     await selectedFiles.restore()
-    setPythonFileAccess(() => selectedFiles!.workerBookmarks())
+    setPythonFileAccess(paths => selectedFiles!.workerBookmarks(paths))
   }
   setRemoteGeneratorTransport((input, init) => net.fetch(input instanceof URL ? input.toString() : input, { ...init, credentials: 'omit' }))
   cloudGenerators = new CloudGeneratorService(join(app.getPath('userData'), 'cloud-connections.json'), safeStorage, remoteGeneratorFetch)

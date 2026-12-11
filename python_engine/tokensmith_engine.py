@@ -2129,8 +2129,8 @@ def main() -> None:
             payload = request.get("payload") or {}
             if isinstance(payload, dict):
                 payload["_requestId"] = request_id
-            file_access.update(request.get("fileAccessBookmarks"))
-            result = COMMANDS[command](payload)
+            with file_access.for_command(request.get("fileAccessBookmarks")):
+                result = COMMANDS[command](payload)
             log_event("worker_command_success", command=command, id=request_id)
             send({"id": request_id, "ok": True, "result": result})
         except Exception as error:

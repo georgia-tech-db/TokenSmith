@@ -2,6 +2,7 @@
 #include <node_api.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 static napi_value create_bookmark(napi_env env, napi_callback_info info) {
   size_t argc = 1, length = 0;
@@ -13,7 +14,9 @@ static napi_value create_bookmark(napi_env env, napi_callback_info info) {
   char *path = malloc(length + 1);
   if (!path) { napi_throw_error(env, NULL, "Cannot allocate bookmark path"); return NULL; }
   napi_get_value_string_utf8(env, input, path, length + 1, &length);
-  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (UInt8 *)path, length, false);
+  struct stat entry;
+  Boolean directory = stat(path, &entry) == 0 && S_ISDIR(entry.st_mode);
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (UInt8 *)path, length, directory);
   free(path);
   CFErrorRef error = NULL;
   // Options=0 embeds an implicit scope transferable to a child process. Persistent

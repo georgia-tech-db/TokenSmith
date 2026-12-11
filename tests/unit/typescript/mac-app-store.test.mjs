@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, symlink, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { macDistribution } from '../../../scripts/mac-distribution.mjs'
@@ -53,21 +53,24 @@ test('selected file access persists, restores independently, and releases replac
 
 test('workers receive fresh transferable bookmarks, never persistent app-scoped bookmarks', async t => {
   const { pythonFileAccess, setPythonFileAccess } = requireTranspiledTs('src/main/python/file-access.ts')
-  assert.deepEqual(pythonFileAccess(), {})
+  assert.deepEqual(pythonFileAccess({}), {})
   const dir = await mkdtemp(join(tmpdir(), 'mas-transfer-')); t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'selected.json'), released = []
   const grants = new SecurityScopedFiles(file, token => () => released.push(token), () => {}, path => `transfer:${path}`)
-  setPythonFileAccess(() => grants.workerBookmarks())
+  setPythonFileAccess(paths => grants.workerBookmarks(paths))
   await grants.remember(['/first'], ['persistent-one'])
-  assert.deepEqual(pythonFileAccess(), { fileAccessBookmarks: ['transfer:/first'] })
+  assert.deepEqual(pythonFileAccess({path: '/first/note.md'}), { fileAccessBookmarks: ['transfer:/first'] })
   await grants.remember(['/second'], ['persistent-two'])
-  assert.deepEqual(pythonFileAccess().fileAccessBookmarks, ['transfer:/first', 'transfer:/second'])
+  assert.deepEqual(pythonFileAccess({path: '/second/new.pdf'}).fileAccessBookmarks, ['transfer:/second'])
+  assert.deepEqual(pythonFileAccess({path: '/second-backup/note'}).fileAccessBookmarks, [])
+  assert.deepEqual(pythonFileAccess({userDataPath: '/first', sources: {a: '/second/a.pdf'}}).fileAccessBookmarks,
+    ['transfer:/first', 'transfer:/second'])
   grants.close()
   const restored = new SecurityScopedFiles(file, () => () => {}, () => {}, path => `new-session:${path}`)
   await restored.restore()
-  assert.deepEqual(restored.workerBookmarks(), ['new-session:/first', 'new-session:/second'])
+  assert.deepEqual(restored.workerBookmarks(['/first', '/second']), ['new-session:/first', 'new-session:/second'])
   restored.close()
-  assert.deepEqual(pythonFileAccess().fileAccessBookmarks, [])
+  assert.deepEqual(pythonFileAccess({path: '/first'}).fileAccessBookmarks, [])
 })
 
 test('failed bookmark sharing releases the new grant and permits a later selection', async t => {
@@ -77,8 +80,17 @@ test('failed bookmark sharing releases the new grant and permits a later selecti
     path => { if (path === '/bad') throw Error('Select again'); return path })
   await assert.rejects(grants.remember(['/bad'], ['bad-token']), /Select again/)
   assert.deepEqual(stopped, ['bad-token'])
-  assert.deepEqual(grants.workerBookmarks(), [])
+  assert.deepEqual(grants.workerBookmarks(['/bad', '/good']), [])
   await grants.remember(['/good'], ['good-token'])
-  assert.deepEqual(grants.workerBookmarks(), ['/good'])
+  assert.deepEqual(grants.workerBookmarks(['/bad', '/good']), ['/good'])
   grants.close()
+})
+
+test('a selected library alias matches the canonical path used by the collection registry', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mas-library-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const alias = join(dir, 'library-alias')
+  await symlink(dir, alias, 'junction')
+  const grants = new SecurityScopedFiles(join(dir, 'selected.json'), () => () => {}, () => {}, () => 'library-grant')
+  await grants.remember([alias], ['persistent'])
+  assert.deepEqual(grants.workerBookmarks([join(await realpath(dir), 'collection.json')]), ['library-grant'])
 })
