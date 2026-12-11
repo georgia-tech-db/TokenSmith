@@ -129,7 +129,8 @@ window.tokensmith = {
     if (preparing) questionCalls++
     await new Promise(resolve => setTimeout(resolve, params.has('slow-model') ? 2000 : 100))
     if (preparing && questionCalls === 1 && params.has('error-first')) throw new Error('Test first question failed.')
-    if (preparing && questionCalls === 2 && params.has('error-next')) throw new Error('Test model disconnected. Try preparing the next question again.')
+    // The second question is prepared ahead while the first is on screen, then again in view when Next is pressed. Both fail.
+    if (preparing && (questionCalls === 2 || questionCalls === 3) && params.has('error-next')) throw new Error('Test model disconnected. Try preparing the next question again.')
     if (kind === 'discussion' && params.has('error-help') && calls.filter(call => call.kind === 'discussion').length === 1) throw new Error('Test explanation failed. Your question is saved.')
     if (kind === 'topics') return { text: JSON.stringify({ topics: [
       { title: 'B+ trees', sourceKeys: request.retrievedSources.slice(0, 1).map(source => `${source.materialId}:${source.documentId}:${source.sourceUnitId || source.chunkId}`) },

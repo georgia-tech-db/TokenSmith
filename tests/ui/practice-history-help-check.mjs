@@ -89,7 +89,7 @@ try {
   assert.equal(Boolean(saved.questions[0].answerRevealed), false)
   assert.equal(saved.questions[0].attempts.length, 1)
   assert.ok(saved.questions.slice(1).every(question => !question.hintUsed && !question.answerRevealed))
-  assert.equal(await page.evaluate(() => window.practiceTest.calls.filter(call => call.kind === 'true_false_question').length), 3)
+  assert.equal(await page.evaluate(() => window.practiceTest.calls.filter(call => call.kind === 'true_false_question').length), 4, 'Three shown plus one prepared ahead')
   assert.deepEqual(errors, [])
   console.log('Practice history passed: Chat copies of completed questions, removed controls, unchanged drafts and prior answers, reload, pending generation, desktop/mobile layout.')
   console.log(`Screenshots: ${output}`)
