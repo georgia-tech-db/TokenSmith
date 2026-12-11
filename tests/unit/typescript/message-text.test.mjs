@@ -10,7 +10,12 @@ import ts from 'typescript'
 // Compile the actual renderer to ESM; its Markdown plugins are ESM-only.
 const runtimePath = resolve('.coverage-ts-runtime/message-text.mjs')
 mkdirSync(resolve('.coverage-ts-runtime'), { recursive: true })
-for (const [sourceName, outputName] of [['MessageText.tsx', 'message-text.mjs'], ['remark-model-math.ts', 'remark-model-math.mjs']]) {
+for (const [sourceName, outputName] of [
+  ['MessageText.tsx', 'message-text.mjs'],
+  ['remark-model-math.ts', 'remark-model-math.mjs'],
+  ['rehype-source-citations.ts', 'rehype-source-citations.mjs'],
+  ['source-display.ts', 'source-display.mjs']
+]) {
   const sourcePath = resolve('src/renderer/src', sourceName)
   const output = ts.transpileModule(readFileSync(sourcePath, 'utf8'), {
     fileName: sourcePath,
@@ -18,7 +23,7 @@ for (const [sourceName, outputName] of [['MessageText.tsx', 'message-text.mjs'],
       module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
       inlineSourceMap: true, inlineSources: true, sourceRoot: `${dirname(sourcePath)}/`
     }
-  }).outputText.replace("from './remark-model-math'", "from './remark-model-math.mjs'")
+  }).outputText.replace(/(from '\.\/[^']+)(')/g, '$1.mjs$2')
   writeFileSync(resolve('.coverage-ts-runtime', outputName), output)
 }
 const { MessageText } = await import(pathToFileURL(runtimePath).href)

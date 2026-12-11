@@ -1009,6 +1009,24 @@ select:not([multiple]):not([size]) {
   text-decoration: underline;
 }
 
+.message-citation {
+  display: inline;
+  margin-inline: 0.2em;
+  padding: 0 0.2em;
+  border: 0;
+  border-radius: 3px;
+  background: var(--surface-muted, #eef0ee);
+  color: var(--green-strong);
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.message-citation:hover,
+.message-citation:focus-visible {
+  text-decoration: underline;
+}
+
 .message-text code {
   padding: 1px 4px;
   border-radius: 3px;

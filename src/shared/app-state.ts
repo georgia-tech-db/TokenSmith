@@ -146,6 +146,7 @@ export interface ModelRuntimeSettings {
 export type MessageRole = 'user' | 'assistant'
 
 export interface ChatSource {
+  citationId?: number
   collectionRevision?: string
   title: string
   locator: string

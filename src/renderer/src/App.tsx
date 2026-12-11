@@ -3646,17 +3646,21 @@ function ChatScreen({
     if (sourcePreview.open(requestId, sources, question)) setMaterialsOpen(true)
   }
 
-  function handleOpenSource(source: ChatSource) {
+  function showSourcePassage(source: ChatSource, sources: ChatSource[], question?: string) {
     reader.close()
     setSourceTrayError(null)
+    sourcePreview.select(source, sources, question)
+    setMaterialsOpen(true)
+  }
+
+  function handleOpenSource(source: ChatSource) {
     const sources = isPending ? pendingSources : selectedSourceMessage ? answerForDisplay(selectedSourceMessage).sources ?? [] : []
     const answer = isPending && pendingExplanationId
       ? activeConversation.messages.find(message => message.id === pendingExplanationId) : selectedSourceMessage
     const question = isPending && !pendingExplanationId
       ? activeConversation.messages.slice().reverse().find(message => message.role === 'user')?.text
       : questionForSourceAnswer(activeConversation.messages, answer)
-    sourcePreview.select(source, sources, question)
-    setMaterialsOpen(true)
+    showSourcePassage(source, sources, question)
   }
 
   function selectExplanationView(answerId: string, view: AnswerView) {
@@ -4017,6 +4021,11 @@ function ChatScreen({
                     explanationErrorView={explanationError?.answerId === message.id ? explanationError.view : undefined}
                     onSelectExplanationView={(view) => selectExplanationView(message.id, view)}
                     onSelectFollowUp={handleUseFollowUpSuggestion} onWriteFollowUp={() => composerInputRef.current?.focus()}
+                    onOpenCitation={source => {
+                      setFocusedAnswerId(message.id)
+                      showSourcePassage(source, answerForDisplay(message).sources ?? [],
+                        questionForSourceAnswer(activeConversation.messages, message))
+                    }}
                     onToggleSources={() => {
                       setFocusedAnswerId(message.id)
                       sourcePreview.dismiss()
@@ -4366,7 +4375,8 @@ function AssistantMessage({
   onSelectExplanationView,
   onSelectFollowUp,
   onWriteFollowUp,
-  onToggleSources
+  onToggleSources,
+  onOpenCitation
 }: {
   expanded: boolean
   message: ChatMessage
@@ -4383,6 +4393,7 @@ function AssistantMessage({
   onWriteFollowUp: () => void
   onSelectFollowUp: (suggestion: string) => void
   onToggleSources: () => void
+  onOpenCitation: (source: ChatSource) => void
 }) {
   const displayed = answerForDisplay(message)
   const sources = showSources ? displayed.sources ?? [] : []
@@ -4407,7 +4418,8 @@ function AssistantMessage({
         )}
         <AnswerExplanation message={message} pending={explanationPending} error={explanationError}
           errorView={explanationErrorView} disabled={suggestionsDisabled} onSimplify={onExplainSimpler}
-          onReasoning={onTryReasoning} onPractice={onPractice} practiceDisabled={practiceDisabled} onSelectView={onSelectExplanationView} />
+          onReasoning={onTryReasoning} onPractice={onPractice} practiceDisabled={practiceDisabled}
+          onSelectView={onSelectExplanationView} onOpenCitation={showSources ? onOpenCitation : undefined} />
         {suggestions.length > 0 && (
           <section className="follow-up-section" aria-label="Suggested follow-up questions">
             <div className="follow-up-title">
