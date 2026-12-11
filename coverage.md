@@ -2,10 +2,10 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 14704/19467 | 75.5% |
-| Renderer only (included above) | 6231/9816 | 63.5% |
-| TypeScript unit + renderer suites alone | 12468/19467 | 64.0% |
-| Backend (Python) | 2875/3175 | 90.6% |
+| Frontend / Electron (TypeScript / TSX) | 14881/19680 | 75.6% |
+| Renderer only (included above) | 6253/9858 | 63.4% |
+| TypeScript unit + renderer suites alone | 12615/19680 | 64.1% |
+| Backend (Python) | 2902/3229 | 89.9% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
 TypeScript coverage includes the UI, Electron main/preload, and shared modules, not only the renderer.
@@ -19,8 +19,9 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `python_engine/tokensmith_cleaning.py` | 145/159 | 91.2% |
 | `python_engine/tokensmith_collections.py` | 33/37 | 89.2% |
 | `python_engine/tokensmith_embedding_limits.py` | 39/40 | 97.5% |
-| `python_engine/tokensmith_engine.py` | 982/1083 | 90.7% |
+| `python_engine/tokensmith_engine.py` | 986/1088 | 90.6% |
 | `python_engine/tokensmith_errors.py` | 31/44 | 70.5% |
+| `python_engine/tokensmith_file_access.py` | 23/49 | 46.9% |
 | `python_engine/tokensmith_library_archive.py` | 174/190 | 91.6% |
 | `python_engine/tokensmith_ocr.py` | 131/153 | 85.6% |
 | `python_engine/tokensmith_pdf_preparation.py` | 81/86 | 94.2% |
@@ -32,13 +33,14 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/collections/collection-read.ts` | 12/12 | 100.0% |
 | `src/main/collections/collection-registry.ts` | 227/231 | 98.3% |
 | `src/main/collections/collection-routing.ts` | 39/39 | 100.0% |
+| `src/main/distribution.ts` | 10/10 | 100.0% |
 | `src/main/engine/cloud-generator-service.ts` | 263/263 | 100.0% |
 | `src/main/engine/embedding-device.ts` | 41/41 | 100.0% |
 | `src/main/engine/engine-service.ts` | 130/187 | 69.5% |
 | `src/main/engine/model-context-metadata.ts` | 108/108 | 100.0% |
 | `src/main/engine/model-loading.ts` | 70/70 | 100.0% |
 | `src/main/engine/ollama-library-search.ts` | 211/223 | 94.6% |
-| `src/main/engine/ollama-service.ts` | 853/1267 | 67.3% |
+| `src/main/engine/ollama-service.ts` | 855/1274 | 67.1% |
 | `src/main/engine/question-rewrite.ts` | 75/75 | 100.0% |
 | `src/main/engine/remote-chat-parameters.ts` | 9/9 | 100.0% |
 | `src/main/engine/remote-chat-service.ts` | 315/365 | 86.3% |
@@ -47,8 +49,11 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-chat-format.ts` | 885/906 | 97.7% |
 | `src/main/engine/study-engine-core.ts` | 86/93 | 92.5% |
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
-| `src/main/index.ts` | 490/712 | 68.8% |
-| `src/main/python/python-engine-service.ts` | 775/908 | 85.4% |
+| `src/main/index.ts` | 518/749 | 69.2% |
+| `src/main/python/file-access.ts` | 13/13 | 100.0% |
+| `src/main/python/python-engine-service.ts` | 777/910 | 85.4% |
+| `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
+| `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
 | `src/main/system/detectors/command.ts` | 23/23 | 100.0% |
 | `src/main/system/detectors/electron-gpu.ts` | 32/34 | 94.1% |
@@ -57,10 +62,10 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/system/detectors/nvidia-gpu.ts` | 44/46 | 95.7% |
 | `src/main/system/detectors/portable-detector.ts` | 47/50 | 94.0% |
 | `src/main/system/detectors/windows-gpu-detector.ts` | 17/37 | 45.9% |
-| `src/preload/index.ts` | 0/172 | 0.0% |
+| `src/preload/index.ts` | 0/174 | 0.0% |
 | `src/renderer/src/answer-source-preview.ts` | 53/53 | 100.0% |
 | `src/renderer/src/AnswerExplanation.tsx` | 46/60 | 76.7% |
-| `src/renderer/src/App.tsx` | 2662/5497 | 48.4% |
+| `src/renderer/src/App.tsx` | 2684/5539 | 48.5% |
 | `src/renderer/src/chat-interactions.ts` | 93/93 | 100.0% |
 | `src/renderer/src/ChatDepthPicker.tsx` | 8/49 | 16.3% |
 | `src/renderer/src/ChatModelPicker.tsx` | 58/66 | 87.9% |
@@ -167,6 +172,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 491ad11a0d285413b68f98c760c6298732741dd9
+Measured commit: 6132bf3cdb259b13ee614bd5edbf7eede10d65bd
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/46728134011)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/48878549046)
