@@ -4,11 +4,19 @@
 
 Use normal Practice to collect generated questions and first responses. Saved collection topics supply stable collection-scoped concept IDs across sessions. Free-form titles are never automatically treated as the same concept. Reviewed packs can also supply explicit concept IDs.
 
-In a new Practice session, choose **Import reviewed assessment** and select a version 1 JSON pack. The file shape is illustrated by `tests/fixtures/assessment-pack.json`; that file is a software fixture, not a validated study instrument. Each item has an ID/revision, course-scoped concept, format, reviewed criteria and explanation, plus a boolean key for True/False. Optional `references` are source-locator strings retained in the item record. Import rejects duplicate items, missing criteria and malformed keys. The importer cannot establish that a claimed reviewed key is scientifically correct: authors must review it independently.
+**Open practice file** accepts JSON with `"format": "tokensmith-practice"`, `"version": 1`, a string `id`, `revision` and `title`, and one `questions` array. Each question has an `id`, `text`, `format`, `feedback` and `explanation`. Choose `immediate` or `on_completion` feedback for each question. One file can mix all three answer types.
 
-Assessments need no ready model or open library. Responses are saved before advancing. Feedback, source/help controls, quoting, and keys are withheld until **Complete assessment**. Short explanations remain **Awaiting review**. An incomplete assessment resumes after restart, and its response-only export omits keys and rubrics. These controls support an assessment protocol; they are not a secure exam system and cannot rule out help from another app, Chat, or another person.
+| Question format | Answer key and behavior |
+|---|---|
+| `true_false` | Supply a boolean `correctAnswer` and a declarative statement. |
+| `multiple_choice` | Supply `choices` with display text and a zero-based `correctChoice`. Set `requireReasoning` to collect a written explanation. |
+| `short_answer` | The student writes an answer for independent review. Optional `criteria` describe what a reviewer should look for. |
 
-**Export practice record**, beside **Practice another topic**, saves a versioned JSON record with an optional participant code. Export is explicit, local, and contains answers, course content and observed help; inspect it before sharing. Provider credentials, unrelated chats, and local document paths are excluded. Deleting a session removes its conversation and nested observations from future transcript exports. Topic mastery is retained separately. Previously exported files remain independent copies.
+Set `retry` to true for an automatically scored question with immediate feedback to allow another attempt after an incorrect answer. A choice can reference a named hint from the file. Course authors can attach a course-scoped concept, scoring criteria and references to a question. [Example assessment](../tests/fixtures/assessment-pack.json) and [guided choices](../examples/problem-packs/cache-mapping.json) use the same format.
+
+Imported questions work offline. Practice records responses before advancing and releases deferred feedback when the student chooses **Complete practice**. On an invalid file, `TS-PRACTICE-005` explains the format error and offers **Choose another practice file**. Read failures and the 2 MB size limit use `TS-PRACTICE-004`.
+
+**Export practice record**, beside **Choose topics**, saves a versioned JSON record with an optional participant code. Export is explicit, local, and contains answers, course content and observed help; inspect it before sharing. Provider credentials, unrelated chats, and local document paths are excluded. Deleting a session removes its conversation and nested observations from future transcript exports. Topic mastery is retained separately. Previously exported files remain independent copies.
 
 **View mastery**, immediately after Export, opens the current topic's mastery estimate and supporting answer history. **Return to practice** brings you back to the same question.
 
@@ -54,6 +62,15 @@ Version 1 uses prior `0.2`, guessing `0.5`, slip `0.1`, retention `0.9`. Startin
 Help, revisions and repeated claims neither change nor decay the estimate. There is no time-based forgetting rule. Records without the versioned topic identity, short answers and reviewed assessments do not feed this generated-question estimate. Reading supporting material, manually or through Read while waiting, does not count as help. Sources appear in the right pane before answering when Show Sources is enabled. Only actual Chat help before answering produces **Answered with help · mastery unchanged**. Loading saved conversations removes earlier source-view assistance flags and recomputes mastery from those conversations; archived records without the original assistance details cannot be reclassified.
 
 Deleting one conversation or clearing Practice history preserves compact learning records under `practice.masteryRecords`, in the same atomic saved-state snapshot as the deletion. These keep collection/topic identity, first-response correctness, assistance, timestamps and fingerprints for duplicate detection. They do not keep questions, answers, quoted passages or chat text. Mastery replays these records together with retained conversations in chronological order, deduplicating the same response and repeated claims. Scores, coverage and filters therefore survive deletion and restart, and later answers continue from the existing estimate. Manual review and transcript export remain available for conversations still in history; exported files do not include records from deleted conversations.
+
+### Run a simulated student through Practice
+
+From the repository root, run `npm run test:student-twin`. It builds the desktop app, opens a temporary profile for each learner, and prints the mastery percentages shown in Practice after every answer. It uses a fixed workbook and question provider, so the run needs no API key or model download.
+
+Both students know how to find a rectangle’s perimeter and initially add the map length and scale when calculating distance. The first student switches to multiplication after reading the app’s corrective feedback. The second keeps adding. Each answers the same six map questions by reading the statement on screen. The fifth question repeats a previous claim. The test checks the displayed verdicts, how many answers count, the scores after reloading Practice, and whether perimeter mastery stays steady as the student practices map scales.
+
+These scripted learners provide a reproducible check of scoring behavior. Validating the percentages as estimates of real student understanding would require independent assessment data.
+
 
 Run the one-call diagnostic against a prepared BuzzDBBook inventory:
 
@@ -102,3 +119,13 @@ Set `PLAYWRIGHT_MODULE` and `CHROME_PATH` if Playwright/Chromium are installed o
 `node tests/experiments/practice-mastery.mjs` is an opt-in live diagnostic using installed Ollama `gemma4:e4b` (override with `PRACTICE_MODEL`). It checks topic fit and repeated claims on fixed BuzzDB passages through the production provider, then generates and scores one question with a scripted answer. It saves model replies to `/tmp/tokensmith-mastery-live.json` (override with `PRACTICE_OUTPUT`) without changing the app's history. It tests question validation and score wiring, not retrieval accuracy or the calibration of mastery estimates.
 
 Run `node tests/integration/practice-comparison.test.mjs` on a desktop with Electron available to check the live runner against a temporary local test server. It verifies startup, all six conditions, both reasoning settings, and continued result recording after an injected failure. It uses no real model or user profile; it does not measure model quality or inference latency.
+
+## Guided problem packs
+
+In **Practice**, type a topic from your documents or select a topic from a library chapter, then choose **Start practice**. If an instructor supplied questions, **Open practice file** starts the session with the feedback rules in that file. Packs use the same question screen and session history as document-based practice. A pack includes its questions and hints and works without a model or a library. A student submits a prediction and written reasoning. Each incorrect choice points to a hint rule. The first encounter with that misconception shows a question. A repeat shows the worked step and course reference. A correct prediction advances to the next problem. Independent problems allow one submission with no hints, and explanations appear in the results. The app scores the selected prediction. Written reasoning is available for faculty review.
+
+To author another subject, copy a file from [examples/problem-packs](../examples/problem-packs), give it its own ID and title, and replace its questions and answers. Reusing a hint ID across questions lets one correction apply to every choice that references the hint.
+
+To revise course hints, edit the practice file, update its revision, and distribute the revised file. Existing sessions retain the version they began with.
+
+When exporting a session with written explanations, **Preview exported data** shows the exact record before saving locally. It includes the pack ID and revision, choices, submission times, and hints shown. Written reasoning is opt-in. A classroom study would also need its own recruitment, consent and assessment procedures.

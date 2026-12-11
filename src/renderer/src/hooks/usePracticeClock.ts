@@ -1,3 +1,4 @@
+import { answered } from '@shared/practice-file'
 import { useEffect, useRef } from 'react'
 import type { PracticeObservation, PracticeQuestion, PracticeSession } from '@shared/practice'
 
@@ -5,7 +6,7 @@ export function usePracticeClock(session: PracticeSession | undefined, question:
   update: (id: string, fn: (s: PracticeSession) => PracticeSession) => void) {
   const segment = useRef<{ start: number; questionId: string } | undefined>(undefined)
   useEffect(() => {
-    if (!session || !question || question.attempts.length || !enabled) return
+    if (!session || !question || answered(question) || !enabled) return
     const add = (kind: PracticeObservation['kind'], visibleMs?: number) => update(session.id, s => ({ ...s,
       observations: [...(s.observations ?? []), { id: crypto.randomUUID(), questionId: question.id, kind, at: new Date().toISOString(), visibleMs }] }))
     const pause = () => {

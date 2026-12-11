@@ -6,16 +6,16 @@ const page=await browser.newPage({viewport:{width:1280,height:900},acceptDownloa
 const errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
 try {
  await page.goto(`${process.env.PRACTICE_UI_URL || 'http://127.0.0.1:5188/tests/ui/practice.html'}?practice&run=${crypto.randomUUID()}`);
- await page.getByRole('button',{name:'Import Quiz',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Open practice file',exact:true}).waitFor();
  await page.evaluate(()=>{ window.savedWriter=window.tokensmith.saveAppState; window.tokensmith.saveAppState=async()=>{throw new Error('Disk unavailable')} });
- await page.getByLabel('Import Quiz').setInputFiles(resolve('tests/fixtures/assessment-pack.json'));
+ await page.getByLabel('Open practice file').setInputFiles(resolve('tests/fixtures/assessment-pack.json'));
  await page.getByRole('button',{name:'Retry saving',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'False',exact:true}).isDisabled(),true);
  assert.equal(await page.getByRole('button',{name:'Export practice record',exact:true}).isDisabled(),true);
  await page.evaluate(()=>{ window.tokensmith.saveAppState=window.savedWriter });
  await page.getByRole('button',{name:'Retry saving',exact:true}).click();
  await page.getByRole('button',{name:'False',exact:true}).waitFor();
- assert.equal(await page.getByRole('button',{name:'Complete assessment',exact:true}).isDisabled(),true);
+ assert.equal(await page.getByRole('button',{name:'Complete practice',exact:true}).isDisabled(),true);
  assert.equal(await page.getByRole('button',{name:'Chat about this question',exact:true}).count(),0);
  await page.waitForTimeout(200);
  await page.getByRole('button',{name:'False',exact:true}).click();
@@ -30,7 +30,7 @@ try {
  await page.reload();await page.getByLabel('Your explanation',{exact:true}).waitFor();
  await page.getByLabel('Your explanation',{exact:true}).fill('Keys are scattered, so a range may scan many buckets.');
  await page.getByRole('button',{name:'Submit response',exact:true}).click();
- await page.getByRole('button',{name:'Complete assessment',exact:true}).click();
+ await page.getByRole('button',{name:'Complete practice',exact:true}).click();
  await page.getByRole('heading',{name:'Your practice progress',exact:true}).waitFor();
  const s=await page.evaluate(()=>window.practiceTest.state().practice.sessions[0]);
  assert.ok(s.assessment.completedAt);assert.equal(s.questions[0].attempts[0].feedback.correct,true);
@@ -42,7 +42,7 @@ try {
  await page.screenshot({path:process.env.PRACTICE_SCREENSHOT_PATH || '/tmp/tokensmith-assessment.png',fullPage:true});
  // A failed durable save cannot advance; retry must not duplicate the answer.
  await page.getByRole('button',{name:'Choose topics',exact:true}).click();
- await page.getByLabel('Import Quiz').setInputFiles(resolve('tests/fixtures/assessment-pack.json'));
+ await page.getByLabel('Open practice file').setInputFiles(resolve('tests/fixtures/assessment-pack.json'));
  await page.getByRole('button',{name:'False',exact:true}).waitFor();
  await page.evaluate(()=>{ window.savedWriter=window.tokensmith.saveAppState; window.tokensmith.saveAppState=async()=>{throw new Error('Disk unavailable')} });
  await page.getByRole('button',{name:'False',exact:true}).click();
@@ -58,8 +58,9 @@ try {
  await page.getByRole('button',{name:'Submit response',exact:true}).click();
  await page.getByRole('button',{name:'Submit response',exact:true}).waitFor({state:'visible'});
  await page.evaluate(()=>{ window.tokensmith.saveAppState=async()=>{throw new Error('Disk unavailable')} });
- await page.getByRole('button',{name:'Complete assessment',exact:true}).click();
+ await page.getByRole('button',{name:'Complete practice',exact:true}).click();
  await page.getByRole('button',{name:'Retry saving',exact:true}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Your practice progress',exact:true}).count(),0);
  assert.equal(await page.getByRole('button',{name:'Export practice record',exact:true}).isDisabled(),true);
  await page.evaluate(()=>{ window.tokensmith.saveAppState=window.savedWriter });
  await page.getByRole('button',{name:'Retry saving',exact:true}).click();
@@ -67,7 +68,7 @@ try {
  assert.deepEqual(await page.evaluate(()=>window.practiceTest.state().practice.sessions[0].questions.map(q=>q.attempts.length)),[1,1]);
  // Retrying after leaving a failed submission must not navigate or generate in another session.
  await page.getByRole('button',{name:'Choose topics',exact:true}).click();
- await page.getByLabel('Import Quiz').setInputFiles(resolve('tests/fixtures/assessment-pack.json'));
+ await page.getByLabel('Open practice file').setInputFiles(resolve('tests/fixtures/assessment-pack.json'));
  await page.getByRole('button',{name:'False',exact:true}).waitFor();
  await page.evaluate(()=>{ window.tokensmith.saveAppState=async()=>{throw new Error('Disk unavailable')} });
  await page.getByRole('button',{name:'False',exact:true}).click();
@@ -76,7 +77,11 @@ try {
  await page.evaluate(()=>{ window.tokensmith.saveAppState=window.savedWriter });
  await page.getByRole('button',{name:'Retry saving',exact:true}).click();
  await page.getByRole('button',{name:'Retry saving',exact:true}).waitFor({state:'hidden'});
- assert.equal(await page.getByLabel('Import Quiz').isEnabled(),true);
+ assert.equal(await page.getByLabel('Open practice file').isEnabled(),true);
  assert.equal(await page.evaluate(()=>window.practiceTest.state().practice.activeSessionId),undefined);
  assert.deepEqual(errors,[]);console.log('PASS import, no help/key leakage, first response, restart, short answer, completion, export, no model calls.',JSON.stringify(s.questions.map(q=>q.attempts[0])));
-} finally {await browser.close()}
+ } catch (error) {
+   console.error('Practice UI failure', { errors, screen: (await page.locator('body').innerText()).slice(0, 1800),
+     session: await page.evaluate(() => window.practiceTest?.state().practice?.sessions?.map(s => [s.currentIndex, s.questions.length])) })
+   throw error
+ } finally {await browser.close()}

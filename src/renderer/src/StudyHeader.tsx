@@ -13,7 +13,7 @@ export interface StudyPanels extends StudyDocumentExpansion {
 
 export function StudyHeader({ mode, historyOpen, onHistoryToggle, materialsOpen, onMaterialsToggle, count, children }: {
   mode: StudyMode; historyOpen: boolean; onHistoryToggle: () => void
-  materialsOpen: boolean; onMaterialsToggle: () => void; count: number; children: ReactNode
+  materialsOpen: boolean; onMaterialsToggle?: () => void; count: number; children: ReactNode
 }) {
   const header = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -29,6 +29,6 @@ export function StudyHeader({ mode, historyOpen, onHistoryToggle, materialsOpen,
     <button className="icon-button subtle" type="button" aria-label="Toggle history" title="Toggle history" aria-expanded={historyOpen} onClick={onHistoryToggle}><PanelLeft size={19} /></button>
     <h1 className="study-pane-title">{mode === 'practice' ? 'Practice' : 'Chat'}</h1>
     <div className="study-model-controls">{children}</div>
-    <button className="study-materials-toggle" type="button" aria-label="Toggle Documents" title="Choose documents" aria-expanded={materialsOpen} onClick={onMaterialsToggle}><Library size={17} /><span>Documents</span><span>{count}</span></button>
+    {onMaterialsToggle && <button className="study-materials-toggle" type="button" aria-label="Toggle Documents" title="Choose documents" aria-expanded={materialsOpen} onClick={onMaterialsToggle}><Library size={17} /><span>Documents</span><span>{count}</span></button>}
   </header>
 }

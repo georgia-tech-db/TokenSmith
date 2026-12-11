@@ -1,0 +1,30 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "pilot-architecture-03-immediate",
+  "revision": "1",
+  "courseId": "pilot-architecture",
+  "title": "Cache conflicts · Immediate check",
+  "questions": [
+    {
+      "id": "locate-the-reuse",
+      "text": "Start with an empty, four-line direct-mapped cache. Each read names a block, and block n maps to line n modulo 4. Read blocks 7, 11, 4, 7, 4. For each of the final two reads, predict hit or miss and explain the state of its line just before that read.",
+      "format": "short_answer",
+      "feedback": "on_completion",
+      "explanation": "The read of 7 misses because 11 displaced it in line 3. The read of 4 hits because it is still in line 0. Reloading 7 changed only line 3.",
+      "criteria": [
+        "Maps 7 and 11 to line 3 and traces the eviction.",
+        "Predicts a miss for the second read of 7.",
+        "Tracks block 4 in line 0 through the reload of 7.",
+        "Predicts a hit for the final read of 4."
+      ],
+      "concept": {
+        "id": "cache-residency",
+        "title": "Cache conflicts"
+      },
+      "references": [
+        "https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html"
+      ]
+    }
+  ]
+}

@@ -192,7 +192,7 @@ test('sendStudyChatMessage propagates remote chat failures', async () => {
   try {
     await assert.rejects(
       sendStudyChatMessage(chatRequest({ model: remoteChatModel() }), engineDependencies()),
-      /remote failed/
+      error => error.message.includes('TS-CLOUD-005') && !error.message.includes('remote failed')
     )
   } finally {
     globalThis.fetch = originalFetch

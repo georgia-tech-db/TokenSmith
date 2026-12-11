@@ -70,3 +70,10 @@ export function isGemmaModel(model: LocalModel): boolean {
 export function preparationNeedsModel(settings: PreparationSettings): boolean {
   return settings.mode === 'ai' || settings.ocr === 'gemma' || settings.extractTopics !== false
 }
+
+/** An explicit search-model choice must never silently change providers. */
+export function preparationSearchModel(models: LocalModel[], selectedId?: string): LocalModel | undefined {
+  const available = models.filter(model => model.status === 'ready' &&
+    (model.role === 'embedder' || model.role === 'both'))
+  return selectedId ? available.find(model => model.id === selectedId) : available[0]
+}

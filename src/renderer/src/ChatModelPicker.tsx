@@ -3,8 +3,9 @@ import { Check, ChevronDown, Cloud, Laptop, Plus, Search, Settings2 } from 'luci
 import type { LocalModel } from '@shared/app-state'
 import { isAnswerModel } from '@shared/chat-model-selection'
 
-export function ChatModelPicker({ models, selectedModel, selectedModelId, disabled, onSelect, onConnect, onManage }: {
+export function ChatModelPicker({ models, selectedModel, selectedModelId, disabled, openRequest, onSelect, onConnect, onManage }: {
   models: LocalModel[]; selectedModel?: LocalModel; selectedModelId?: string; disabled: boolean
+  openRequest?: number
   onSelect: (id: string) => void; onConnect: (model?: LocalModel) => void; onManage: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -16,6 +17,9 @@ export function ChatModelPicker({ models, selectedModel, selectedModelId, disabl
   const label = (model: LocalModel) => model.remoteModelName || model.ollamaModelName || model.name
   const choices = models.filter(isAnswerModel)
   const filtered = choices.filter(model => `${label(model)} ${model.providerName || ''}`.toLowerCase().includes(query.toLowerCase()))
+  useEffect(() => {
+    if (openRequest) { setQuery(''); setOpen(true) }
+  }, [openRequest])
   function close() { setOpen(false); trigger.current?.focus() }
   useEffect(() => {
     if (!open) return

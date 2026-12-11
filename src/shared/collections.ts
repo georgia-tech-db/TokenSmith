@@ -4,6 +4,7 @@ export interface CollectionManifest {
   id: string
   name: string
   indexRevision: string
+  imported?: boolean
   sourceBasePath?: string
 }
 

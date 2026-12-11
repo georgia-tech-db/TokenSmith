@@ -15,14 +15,14 @@ Local models run through Ollama. You can also connect a cloud model with an API 
 
 ## Download
 
-[Latest release](https://github.com/georgia-tech-db/TokenSmith/releases/latest) | [Release notes for v0.1.17](https://github.com/georgia-tech-db/TokenSmith/releases/tag/v0.1.17)
+[Latest release](https://github.com/georgia-tech-db/TokenSmith/releases/latest) | [Release notes for v0.2.0](https://github.com/georgia-tech-db/TokenSmith/releases/tag/v0.2.0)
 
-| Platform | Download v0.1.17 |
+| Platform | Download v0.2.0 |
 | --- | --- |
-| macOS (Apple Silicon) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-mac-arm64.dmg) |
-| macOS (Intel, macOS 15+) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-mac-x64.dmg) |
-| Windows (x64) | [Portable ZIP](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-win-x64.zip) |
-| Linux (x64) | [AppImage](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/TokenSmith-0.1.17-linux-x64.AppImage) or [Debian package](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.1.17/tokensmith_0.1.17_amd64.deb) |
+| macOS (Apple Silicon) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-mac-arm64.dmg) |
+| macOS (Intel, macOS 15+) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-mac-x64.dmg) |
+| Windows (x64) | [Portable ZIP](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-win-x64.zip) |
+| Linux (x64) | [AppImage](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-linux-x64.AppImage) · [Debian package](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/tokensmith_0.2.0_amd64.deb) · [Tarball](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-linux-x64.tar.gz) |
 
 ## Demo
 
@@ -30,12 +30,14 @@ https://github.com/user-attachments/assets/933908db-2117-4e90-9628-74e2038bbbfa
 
 ## Get Started
 
-1. Install [Ollama](https://ollama.com/download), then follow TokenSmith’s setup guide to download a local embedding model for searching your documents.
-2. Download a local chat model, or select **Connect a cloud chat model** to use your own API key.
-3. Add your course documents to **Library**. TokenSmith supports Markdown, PDF, and text files.
+1. Select **Add documents**, or open **Libraries → Create New Library**, and choose a PDF, Markdown file, or folder.
+2. Choose Basic or LLM-Based Chunking. In **Models for this library**, connect a cloud chat model and a cloud search (embedding) model with your provider’s API key. This route needs no Ollama installation or large local model download. API usage may cost money, and document text is sent to the selected provider. You can also use local models through [Ollama](https://ollama.com/download), or combine cloud chat with local search.
+3. Create the library and let preparation finish. The first prepared library is selected for your initial conversation. Basic chunking with topic extraction off needs only a search model; connect a chat model before asking a question. Scanned PDFs need OCR. If setup is incomplete, documents are saved so you can connect models and resume from **Details**.
 4. Choose your learning mode:
    - **Chat Mode:** Ask your own question or explore a suggested one, follow up on explanations, and open source passages.
    - **Practice Mode:** Choose a library, test your understanding with quizzes, and identify concepts to revisit.
+
+If a step fails, look up the code and the available actions in the [student recovery guide](docs/student-recovery.md).
 
 ## Project Health
 

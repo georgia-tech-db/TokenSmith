@@ -1,3 +1,6 @@
+import { appError, classifyFailure, errorMessage, saveFailure, type AppFailure } from '@shared/app-errors'
+import { RecoveryNotice } from './RecoveryNotice'
+import { SourceRecovery } from './SourceRecovery'
 import { normalizeIndexingProgress } from '@shared/preparation-progress'
 import { useDocumentFolderPreparation } from './DocumentFolderPreparation'
 import { flushSync } from 'react-dom'
@@ -11,7 +14,7 @@ import { StudyMaterialsPane } from './StudyMaterialsPane'
 import { SourceTray, maxSourceTrayCards } from './SourceTray'
 import { canOpenSource, cleanMaterialTitle, isMarkdownSource, isPdfSource } from './source-display'
 import { useStudyDocuments, type StudyCatalog } from './hooks/useStudyDocuments'
-import { changeStudyScope, initializeStudyScopes, studyScopeKey, sourcesInScope, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
+import { changeStudyScope, initializeStudyScopes, selectInitialLibraryDocuments, studyScopeKey, sourcesInScope, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
 import { PracticeChatSuggestions } from './PracticeChatSuggestions'
 import { emptyPracticeState, normalizePracticeState, practiceDiscussionPassage, practiceChatConversation, type PracticeTopic, type PracticeSession, type PracticeQuestion, type PracticeState } from '@shared/practice'
 import { SourceNavigation, type SourceNavigationProps } from './SourceNavigation'
@@ -23,7 +26,7 @@ import { SourcePane } from './SourcePane'
 import { GenerationStatus } from './GenerationStatus'
 import { useGenerationProgress, type GenerationProgressApi } from './hooks/useGenerationProgress'
 import type { GenerationKind } from '@shared/generation-estimate'
-import { preparationNeedsModel, preparationGenerator, defaultPreparation, type IndexMaterialOptions } from '../../shared/preparation'
+import { preparationNeedsModel, preparationGenerator, preparationSearchModel, defaultPreparation, type IndexMaterialOptions } from '../../shared/preparation'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import { MessageText } from './MessageText'
@@ -1043,7 +1046,7 @@ function getConversationTitle(prompt: string) {
 }
 
 function readableErrorMessage(error: unknown, fallback: string) {
-  const message = error instanceof Error ? error.message : fallback
+  const message = error instanceof Error ? errorMessage(error) : fallback
   return message.replace(/^Error invoking remote method '[^']+': Error:\s*/i, '').trim() || fallback
 }
 
@@ -1163,9 +1166,11 @@ function modelMatchesDownload(model: LocalModel, progress: ModelDownloadProgress
 }
 
 export function App() {
-  const folderPreparation = useDocumentFolderPreparation()
   const generation = useGenerationProgress()
   const [appState, setAppState] = useState<AppStateSnapshot>(() => createDefaultAppState())
+  const folderPreparation = useDocumentFolderPreparation({ models: appState.models,
+    selectedModelId: appState.settings.application.defaultModelId, selectedEmbeddingModelId: appState.selectedEmbeddingModelId,
+    onModelConnected: connectLibraryModel, onConnectionsForgotten: forgotCloudConnections })
   const [collectionList, setCollectionList] = useState<Collection[]>([])
   const collectionChangeSequence = useRef(0)
   const practiceState = appState.practice ?? emptyPracticeState()
@@ -1255,7 +1260,7 @@ export function App() {
     })
   }
   function setStudyScope(scope: StudyDocumentRef[]) {
-    updateAppState(current => changeStudyScope(current, scope))
+    updateAppState(current => changeStudyScope({ ...current, pendingInitialLibraryId: undefined }, scope))
   }
   const [appVersion, setAppVersion] = useState<string>('dev')
   const [engines, setEngines] = useState<EngineInfo[]>([
@@ -1266,7 +1271,10 @@ export function App() {
       detail: 'Local PDF preparation, source-backed chat, and configured model runtimes.'
     }
   ])
-  const [, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'local' | 'error'>('loading')
+  const [practiceHasSaveRecovery, setPracticeHasSaveRecovery] = useState(false)
+  const [saveProblem, setSaveProblem] = useState<AppFailure>()
+  const [saveRevision, retrySave] = useState(0)
+  const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'local' | 'error'>('loading')
   const [hasLoadedState, setHasLoadedState] = useState(false)
   const metadataModelKey = appState.models.filter(modelCanGenerate).map(contextMetadataIdentity).join('\n')
   useEffect(() => {
@@ -1286,7 +1294,7 @@ export function App() {
   const studyCatalog = useStudyDocuments(appState.materials, hasLoadedState, collectionList.filter(c => c.loaded).map(c => `${c.id}:${c.indexRevision}`).join('|'))
   useEffect(() => {
     if (studyCatalog.status !== 'ready') return
-    setAppState(current => initializeStudyScopes(current, studyCatalog.documents))
+    setAppState(current => selectInitialLibraryDocuments(initializeStudyScopes(current, studyCatalog.documents), studyCatalog.documents))
   }, [studyCatalog.status, studyCatalog.documents])
   const [isChatSetupCardDismissed, setChatSetupCardDismissed] = useState(false)
   const [cloudSetup, setCloudSetup] = useState<{ model?: LocalModel; target: ModelSelectionTarget } | null>(null)
@@ -1296,6 +1304,7 @@ export function App() {
   const cancelledIndexRequestsRef = useRef(new Set<string>())
   const pausedIndexRequestsRef = useRef(new Set<string>())
   const indexRequestSequenceRef = useRef(new Map<string, number>())
+  const lastIndexProgressRef = useRef(new Map<string, MaterialIndexProgress>())
   const saveSequenceRef = useRef(0)
 
   useEffect(() => {
@@ -1305,6 +1314,23 @@ export function App() {
   }, [cloudNotice])
 
   function openCloudSetup(model?: LocalModel) { setCloudSetup({ model, target: studyModelTarget(appState) }) }
+
+  function connectLibraryModel(model: LocalModel) {
+    updateAppState(current => {
+      const models = mergeCloudConnectionModel(attachCloudProviderConnection(current.models, model), model)
+      const next = { ...current, models }
+      if (model.role === 'embedder') return { ...next, selectedEmbeddingModelId: model.id }
+      // A first-time user can ask a question immediately after preparing their library.
+      // Existing conversations keep their own model selection.
+      const defaultModel = models.find(item => item.id === current.settings.application.defaultModelId)
+      const emptyChat = current.conversations.find(chat => chat.id === current.activeConversationId)?.messages.length === 0
+      if (!current.settings.application.defaultModelId || (defaultModel?.status !== 'ready' && emptyChat)) {
+        return selectStudyModel({ ...next, settings: { ...current.settings,
+          application: { ...current.settings.application, defaultModelId: model.id } } }, model.id, studyModelTarget(current))
+      }
+      return next
+    })
+  }
 
   function connectedCloudGenerator(model: LocalModel) {
     if (!cloudSetup) return
@@ -1444,17 +1470,17 @@ export function App() {
       .saveAppState(stateToSave)
       .then(() => {
         if (saveSequenceRef.current === saveSequence) {
-          setSaveStatus('saved')
+          setSaveStatus('saved'); setSaveProblem(undefined)
         }
       })
-      .catch(() => {
+      .catch(reason => {
         if (saveSequenceRef.current === saveSequence) {
-          setSaveStatus('error')
+          setSaveProblem(saveFailure(reason)); setSaveStatus('error')
         }
       })
 
     return undefined
-  }, [appState])
+  }, [appState, saveRevision])
 
   useEffect(() => {
     if (!window.tokensmith) {
@@ -1462,8 +1488,14 @@ export function App() {
     }
 
     return window.tokensmith.onMaterialIndexProgress((progress) => {
+      // A completed/rejected request can still have queued worker events. Only the
+      // active request may change status; otherwise a late event can restart a failed job.
+      if (!activeIndexRequestsRef.current.has(progress.materialId)) return
+      if (!cancelledIndexRequestsRef.current.has(progress.materialId) && !pausedIndexRequestsRef.current.has(progress.materialId))
+        lastIndexProgressRef.current.set(progress.materialId, progress)
       updateAppState((current) => {
         if (
+          !activeIndexRequestsRef.current.has(progress.materialId) ||
           cancelledIndexRequestsRef.current.has(progress.materialId) ||
           pausedIndexRequestsRef.current.has(progress.materialId)
         ) {
@@ -1490,7 +1522,7 @@ export function App() {
             const nextMaterial: CourseMaterial = {
               ...material,
               status: progress.phase === 'error' ? 'needsReview' : 'indexing',
-              indexing: progress,
+              indexing: { ...progress, message: errorMessage(progress.message) },
               isActive: material.indexedAt ? material.isActive : false
             }
             const normalizedProgress = normalizeIndexingProgress(nextMaterial)
@@ -1549,7 +1581,9 @@ export function App() {
     }
 
     for (const material of appState.materials) {
-      if (material.status !== 'indexing' || !material.path || activeIndexRequestsRef.current.has(material.id)) {
+      // Restore persisted jobs once. Explicit starts/retries handle every job already
+      // attempted this session, even if an older render still says it is indexing.
+      if (material.status !== 'indexing' || !material.path || indexRequestSequenceRef.current.has(material.id) || activeIndexRequestsRef.current.has(material.id)) {
         continue
       }
 
@@ -1646,6 +1680,8 @@ export function App() {
       return {
         ...current,
         activeScreen: 'library',
+        pendingInitialLibraryId: current.pendingInitialLibraryId ?? (!current.materials.length && !current.studyScope?.length &&
+          current.conversations.every(chat => chat.messages.length === 0) ? newMaterials[0]?.collectionId : undefined),
         materials: [...newMaterials, ...current.materials]
       }
     })
@@ -1653,23 +1689,25 @@ export function App() {
 
   async function addDocumentFolder() {
     if (!window.tokensmith) throw new Error('Open the desktop app to choose a document folder.')
-    const picked = await folderPreparation.pick(true, collectionList.map(library => library.name))
-    if (picked.canceled || !picked.path || !picked.preparation) return
-    if (appState.materials.some(material => material.path === picked.path)) throw new Error('This source is already in your libraries.')
-    const title = picked.title || 'Document Folder'
-    const collections = await window.tokensmith.createLibrary(title)
-    const collection = collections[0]
-    await refreshCollections(collections)
-    const embedder = appState.models.find(model => model.id === appState.selectedEmbeddingModelId && modelCanEmbed(model) && model.status === 'ready')
-      ?? appState.models.find(model => modelCanEmbed(model) && model.status === 'ready')
-    const generator = preparationGenerator(appState.models, undefined, appState.settings.application.defaultModelId, picked.preparation.ocr)
-    const preparation = { ...picked.preparation, modelId: generator?.id, modelName: generator?.name }
-    const material: CourseMaterial = { id: `${collection.id}/folder-${crypto.randomUUID()}`, collectionId: collection.id,
-      collectionTitle: collection.name, title, path: picked.path, kind: picked.kind ?? 'folder', addedAt: new Date().toISOString(),
-      status: 'paused', detail: 'Set up models to prepare this folder.', isActive: false, preparation,
-      embeddingModelId: embedder?.id }
-    addMaterials([material])
-    if (embedder && (generator || !preparationNeedsModel(preparation))) startMaterialIndexing(material.id, picked.path, embedder, { title, preparation, preparationModel: generator })
+    let created: Collection[] | undefined
+    await folderPreparation.pick(true, collectionList.map(library => library.name), async picked => {
+      if (!picked.path || !picked.preparation) return
+      const current = latestState.current
+      if (current.materials.some(material => material.path === picked.path)) throw new Error('This source is already in your libraries.')
+      const title = picked.title || 'Document Folder'
+      const collections = created ??= await window.tokensmith!.createLibrary(title)
+      const collection = collections[0]
+      await refreshCollections(collections)
+      const embedder = preparationSearchModel(current.models, picked.embeddingModelId)
+      const generator = preparationGenerator(current.models, picked.preparation.modelId, current.settings.application.defaultModelId, picked.preparation.ocr)
+      const preparation = { ...picked.preparation, modelId: picked.preparation.modelId || generator?.id, modelName: generator?.name }
+      const material: CourseMaterial = { id: `${collection.id}/folder-${crypto.randomUUID()}`, collectionId: collection.id,
+        collectionTitle: collection.name, title, path: picked.path, kind: picked.kind ?? 'folder', addedAt: new Date().toISOString(),
+        status: 'paused', detail: 'Set up models to prepare this folder.', isActive: false, preparation,
+        embeddingModelId: picked.embeddingModelId || embedder?.id }
+      addMaterials([material])
+      if (embedder && (generator || !preparationNeedsModel(preparation))) startMaterialIndexing(material.id, picked.path, embedder, { title, preparation, preparationModel: generator })
+    })
   }
 
   async function extractLibraryTopics(id: string, modelId?: string) {
@@ -1686,7 +1724,7 @@ export function App() {
         updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === id ? { ...result, indexing: undefined } : item) }))
     } catch (reason) {
       if (!pausedIndexRequestsRef.current.has(id) && !cancelledIndexRequestsRef.current.has(id))
-        updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === id ? { ...item, status: 'needsReview', error: readableErrorMessage(reason, 'Topic extraction failed.') } : item) }))
+        updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === id ? { ...item, status: 'needsReview', error: reason instanceof Error ? reason.message : 'Topic extraction failed.' } : item) }))
       throw reason
     } finally { activeIndexRequestsRef.current.delete(id) }
   }
@@ -1707,14 +1745,16 @@ export function App() {
 
     pausedIndexRequestsRef.current.delete(materialId)
     cancelledIndexRequestsRef.current.delete(materialId)
+    lastIndexProgressRef.current.delete(materialId)
     const requestSequence = (indexRequestSequenceRef.current.get(materialId) ?? 0) + 1
     indexRequestSequenceRef.current.set(materialId, requestSequence)
 
-    const indexingMaterial = appState.materials.find((material) => material.id === materialId)
-    const embeddingModel = embeddingModelOverride ?? appState.models.find(model =>
-      model.id === (indexingMaterial?.embeddingModelId || appState.selectedEmbeddingModelId))
+    const currentState = latestState.current
+    const indexingMaterial = currentState.materials.find((material) => material.id === materialId)
+    const embeddingModel = embeddingModelOverride ?? currentState.models.find(model =>
+      model.id === (indexingMaterial?.embeddingModelId || currentState.selectedEmbeddingModelId))
 
-    if (!embeddingModel || !modelCanEmbed(embeddingModel)) {
+    if (!embeddingModel || embeddingModel.status !== 'ready' || !modelCanEmbed(embeddingModel)) {
       updateAppState((current) => ({
         ...current,
         materials: current.materials.map((material) =>
@@ -1723,7 +1763,7 @@ export function App() {
                 ...material,
                 status: 'needsReview',
                 detail: 'Needs embedder',
-                error: 'Reconnect the selected search model or choose an available embedding model in Library settings.',
+                error: embeddingModel?.engine === 'remote' ? appError('TS-CLOUD-001', { modelId: embeddingModel.id, operation: 'embedding' }).message : appError('TS-MODEL-002', { operation: 'embedding', modelId: embeddingModel?.id }).message,
                 indexing: undefined,
                 isActive: material.indexedAt ? material.isActive : false
               }
@@ -1735,7 +1775,7 @@ export function App() {
 
     const preparation = options.preparation ?? indexingMaterial?.preparation ?? defaultPreparation()
     const preparationModel = preparationNeedsModel(preparation)
-      ? options.preparationModel ?? preparationGenerator(appState.models, preparation.modelId, appState.settings.application.defaultModelId, preparation.ocr)
+      ? options.preparationModel ?? preparationGenerator(currentState.models, preparation.modelId, currentState.settings.application.defaultModelId, preparation.ocr)
       : undefined
     updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === materialId ? {
       ...item, preparation, status: 'indexing', error: undefined,
@@ -1750,7 +1790,7 @@ export function App() {
         ...options,
         preparation,
         preparationModel,
-        embeddingGpuEnabled: appState.settings.application.embeddingGpuEnabled,
+        embeddingGpuEnabled: currentState.settings.application.embeddingGpuEnabled,
         title: options.title ?? indexingMaterial?.title,
         cleaningProfileId: options.cleaningProfileId ?? indexingMaterial?.cleaningProfileId,
         cleaningRuleIds:
@@ -1807,10 +1847,16 @@ export function App() {
             : current
         })
       })
-      .catch((error) => {
+      .catch(async (error) => {
         if (indexRequestSequenceRef.current.get(materialId) !== requestSequence) {
           return
         }
+        const failed = latestState.current.materials.find(material => material.id === materialId)
+        const failedProgress = lastIndexProgressRef.current.get(materialId) ?? failed?.indexing
+        const prepared = failed && failedProgress?.resumePhase === 'topics'
+          ? (await window.tokensmith!.listMaterials().catch(() => [])).find(material =>
+            material.path === materialPath && material.collectionId === failed.collectionId) : undefined
+        if (indexRequestSequenceRef.current.get(materialId) !== requestSequence) return
         activeIndexRequestsRef.current.delete(materialId)
         if (cancelledIndexRequestsRef.current.delete(materialId)) {
           return
@@ -1825,12 +1871,14 @@ export function App() {
             material.id === materialId
               ? {
                   ...material,
+                  ...(prepared ? { id: prepared.id, collectionRevision: prepared.collectionRevision, chunkCount: prepared.chunkCount,
+                    indexedAt: prepared.indexedAt, fileCount: prepared.fileCount, wordCount: prepared.wordCount } : {}),
                   status: 'needsReview',
                   detail: 'Processing failed',
-                  error: readableErrorMessage(error, 'Processing failed'),
+                  error: error instanceof Error ? error.message : 'Processing failed',
                   indexing: {
-                    ...material.indexing,
-                    materialId,
+                    ...failedProgress,
+                    materialId: prepared?.id ?? materialId,
                     phase: 'error',
                     percent: material.indexing?.percent ?? 0,
                     message: 'Processing failed'
@@ -1910,6 +1958,17 @@ export function App() {
     modelInfo?: OllamaModelInfo
   ) {
     upsertModel(createOllamaEmbedderModel(modelName, baseUrl, modelInfo), true, null)
+  }
+
+  function registerImportedSearchModel(name: string, url: string, info: OllamaModelInfo, key: string, configuredId?: string) {
+    const installed = createOllamaEmbedderModel(name, url, info)
+    updateAppState(current => {
+      const existing = current.models.find(model => model.id === configuredId)
+      // Another endpoint or a chat model can already use the same local profile ID.
+      const id = existing?.id ?? (current.models.some(model => model.id === key) ? createId('model') : key)
+      const model = { ...existing, ...installed, role: existing?.role ?? installed.role, id }
+      return { ...current, models: [model, ...current.models.filter(other => other.id !== id)] }
+    })
   }
 
   async function latestOllamaModelInfo(modelName: string, baseUrl = defaultOllamaBaseUrl) {
@@ -2083,7 +2142,7 @@ export function App() {
     }
 
     if ((material.indexing?.phase === 'topics' || material.indexing?.resumePhase === 'topics') && (material.chunkCount ?? 0) > 0) {
-      void extractLibraryTopics(materialId).catch(() => {})
+      void extractLibraryTopics(materialId, material.preparation.modelId).catch(() => {})
       return
     }
 
@@ -2124,7 +2183,7 @@ export function App() {
                 ...item,
                 status: 'needsReview',
                 detail: 'Needs embedder',
-                error: 'Reconnect the selected search model or choose an available embedding model in Library settings.',
+                error: embeddingModel?.engine === 'remote' ? appError('TS-CLOUD-001', { modelId: embeddingModel.id, operation: 'embedding' }).message : appError('TS-MODEL-002', { operation: 'embedding', modelId: embeddingModel?.id }).message,
                 indexing: undefined,
                 isActive: item.indexedAt ? item.isActive : false
               }
@@ -2229,6 +2288,9 @@ export function App() {
 
   return (
     <main className="desktop-app">
+      {saveProblem && !(activeScreen === 'practice' && practiceHasSaveRecovery) && <div className="save-recovery"><RecoveryNotice disabled={saveStatus === 'saving'} failure={saveProblem} actions={{ save: { label: 'Retry saving', run: () => retrySave(n => n + 1) } }}>
+        <p>Your latest changes are still in this window but have not been saved. Keep TokenSmith open until saving succeeds.{saveProblem.code === 'TS-APP-003' && ' Free some disk space, then retry.'}</p>
+      </RecoveryNotice></div>}
       <aside className="rail" aria-label="Primary navigation">
         <nav className="rail-nav" aria-label="Primary navigation">
           {navItems.map((item) => {
@@ -2307,7 +2369,7 @@ export function App() {
         {hasLoadedState && activeScreen === 'practice' && <PracticeScreen isActive
           {...studyPanels} onViewLog={openLog}
           onExtractTopics={extractLibraryTopics}
-          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onChat={chatAboutPractice}
+          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onSaveRecoveryChange={setPracticeHasSaveRecovery} onChat={chatAboutPractice}
           materials={appState.materials} embeddingModels={embeddingModels}
           catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
           modelSettingsFor={id => modelSettingsFor(appState.settings, id)}
@@ -2317,10 +2379,12 @@ export function App() {
           readSource={readSourceDocument} SourceReader={SourceDocumentReader} progress={generation.api} />}
         {hasLoadedState && activeScreen === 'library' && (
           <LibraryScreen
+            onLocalSearchInstalled={registerImportedSearchModel}
             documents={studyCatalog.documents} documentsLoading={studyCatalog.status === 'loading'} documentsError={studyCatalog.error} onReloadDocuments={studyCatalog.reload}
             collections={collectionList} onCollectionsChange={refreshCollections} onUnloadCollection={unloadCollection} onDeleteLibrary={deleteLibrary}
             models={appState.models}
             selectedModelId={appState.settings.application.defaultModelId}
+            onModelConnected={connectLibraryModel} onConnectionsForgotten={forgotCloudConnections}
             createRequest={0}
             materials={appState.materials}
             selectedEmbeddingModelId={appState.selectedEmbeddingModelId}
@@ -2495,6 +2559,8 @@ function ChatScreen({
   const [explanationError, setExplanationError] = useState<{ answerId: string; text: string; view: AnswerView } | null>(null)
   const explanationInFlightRef = useRef(false)
   const [pendingSources, setPendingSources] = useState<ChatSource[]>([])
+  const [modelPickerRequest, openModelPicker] = useState(0)
+  const [chatFailure, setChatFailure] = useState<AppFailure>()
   const [chatError, setChatError] = useState<string | null>(null)
   const [focusedAnswerId, setFocusedAnswerId] = useState<string | null>(null)
   const reader = useSourceReader(readSourceDocument)
@@ -2515,6 +2581,7 @@ function ChatScreen({
   const [ollamaSetupError, setOllamaSetupError] = useState<string | null>(null)
   const [starterQuestionSuggestions, setStarterQuestionSuggestions] = useState<string[]>([])
   const [starterQuestionStatus, setStarterQuestionStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [starterRetry, retryStarter] = useState(0)
   const [starterQuestionError, setStarterQuestionError] = useState<string | null>(null)
   const requestSequenceRef = useRef(0)
   const starterQuestionRequestSequenceRef = useRef(0)
@@ -2584,7 +2651,7 @@ function ChatScreen({
     handleStopResponse()
     sourcePreview.dismiss()
     reader.close()
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
   }, [activeMaterialKey])
   const selectedModelSettings = selectedModel ? modelSettingsFor(settings, selectedModel.id) : settings.modelDefaults
   const canSuggestStarterQuestions =
@@ -2744,6 +2811,7 @@ function ChatScreen({
     activeConversation.id,
     activeConversation.messages.length,
     activeMaterialKey,
+    starterRetry,
     canSuggestStarterQuestions,
     selectedModel?.id,
     selectedModelSettings.starterQuestionPrompt,
@@ -2774,7 +2842,7 @@ function ChatScreen({
     explanationInFlightRef.current = false
     setPendingStatusText(null)
     setPendingSources([])
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
@@ -2795,7 +2863,7 @@ function ChatScreen({
     reader.close()
     setSourceTrayError(null)
     setPendingSources([])
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
     onChatStateChange((current) => ({
       ...current,
       activeConversationId: conversationId
@@ -2851,7 +2919,7 @@ function ChatScreen({
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
   }
 
   function handleClearConversations() {
@@ -2877,7 +2945,7 @@ function ChatScreen({
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
   }
 
   function handleCopyQuestion(text: string) {
@@ -3343,6 +3411,7 @@ function ChatScreen({
   }
 
   function downloadModelsSetupLabel() {
+    if (readyEmbeddingModel && readyChatModel) return 'Both models are ready.'
     if (setupDeviceCapabilityState === 'checking') {
       return null
     }
@@ -3357,10 +3426,6 @@ function ChatScreen({
 
     if (ollamaPullingModel === 'chat') {
       return `Downloading ${setupChatModelLabel}...`
-    }
-
-    if (readyEmbeddingModel && readyChatModel) {
-      return 'Both models are ready.'
     }
 
     if (readyEmbeddingModel) {
@@ -3458,19 +3523,13 @@ function ChatScreen({
   }
 
   function renderDownloadModelsAction() {
+    if (readyEmbeddingModel && readyChatModel) {
+      return <span className="chat-setup-status is-ready"><Check size={16} aria-hidden="true" /><span>Models are ready</span></span>
+    }
     if (!ollamaStatus?.running) {
       return (
         <span className="chat-setup-status">
           <span>Start Ollama first</span>
-        </span>
-      )
-    }
-
-    if (readyEmbeddingModel && readyChatModel) {
-      return (
-        <span className="chat-setup-status is-ready">
-          <Check size={16} aria-hidden="true" />
-          <span>Models are ready</span>
         </span>
       )
     }
@@ -3515,12 +3574,17 @@ function ChatScreen({
         <div className="chat-setup-header">
           <div className="chat-setup-heading">
             <h2>Setup TokenSmith</h2>
-            <p>Setup local embedding model and local/cloud chat models.</p>
+            <p>Add a PDF or Markdown file and choose cloud or local models.</p>
           </div>
           <button className="chat-setup-dismiss" type="button" onClick={onDismissSetupCard} aria-label="Hide setup guide" title="Hide setup guide">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
+        <div className="cloud-generator-entry chat-setup-connect">
+          {renderDocumentSetupAction()}
+          <button type="button" className="secondary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button>
+        </div>
+        <p className="library-hint">Local model setup (optional)</p>
         <div className="chat-setup-steps">
           <div className="chat-setup-step">
             {renderSetupStepNumber(1, Boolean(ollamaStatus?.running))}
@@ -3540,18 +3604,7 @@ function ChatScreen({
             {renderDownloadModelsAction()}
           </div>
 
-          <div className="chat-setup-step">
-            {renderSetupStepNumber(3, hasReadyMaterials)}
-            <div className="chat-setup-copy">
-              <strong>Documents</strong>
-            </div>
-            {renderDocumentSetupAction()}
-          </div>
         </div>
-        {needsChatModelSetup && <div className="cloud-generator-entry chat-setup-connect">
-          <div><strong>Prefer a cloud chat model?</strong></div>
-          <button type="button" className="secondary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button>
-        </div>}
       </section>
     )
   }
@@ -3568,7 +3621,7 @@ function ChatScreen({
           <span>Suggested questions</span>
         </div>
         {starterQuestionStatus === 'loading' ? null : starterQuestionStatus === 'error' ? (
-          <p className="starter-question-status is-error">{starterQuestionError}</p>
+          <div className="starter-question-status is-error" role="alert"><p>{starterQuestionError}</p><button type="button" className="secondary-action" onClick={() => retryStarter(value => value + 1)}>Retry suggested questions</button></div>
         ) : (
           <div className="follow-up-list">
             {starterQuestionSuggestions.map((question) => (
@@ -3635,7 +3688,7 @@ function ChatScreen({
     setPendingSources(request.retrievedSources ?? [])
     setFocusedAnswerId(answerId)
     setExplanationError(null)
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
     previewFirstSource(progressId, request.retrievedSources ?? [], request.prompt)
     try {
       let responseDurationMs: number | undefined
@@ -3728,7 +3781,7 @@ function ChatScreen({
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
     setPendingConversationId(targetConversationId)
     setPendingSources([])
     const requestSequence = requestSequenceRef.current + 1
@@ -3884,6 +3937,7 @@ function ChatScreen({
         return
       }
 
+      setChatFailure({ modelId: selectedModel.id, ...classifyFailure(error, selectedModel.engine === 'remote' ? 'cloud-chat' : 'local-chat') })
       setChatError(readableErrorMessage(error, 'Chat request failed.'))
     } finally {
       sourcePreview.finish(progressId)
@@ -3914,7 +3968,7 @@ function ChatScreen({
       <section className="chat-main" aria-label="Study chat">
         <StudyHeader mode="chat" historyOpen={isSidebarOpen} onHistoryToggle={() => setIsSidebarOpen(!isSidebarOpen)}
           materialsOpen={materialsOpen} onMaterialsToggle={() => setMaterialsOpen(!materialsOpen)} count={documentScope.length}>
-          <ChatModelPicker models={models} selectedModel={selectedModel} selectedModelId={activeConversation.modelId} disabled={isPending}
+          <ChatModelPicker openRequest={modelPickerRequest} models={models} selectedModel={selectedModel} selectedModelId={activeConversation.modelId} disabled={isPending}
             onSelect={onSelectModel} onConnect={onConnectCloud} onManage={onManageModels} />
           {settings.application.explanationDepthEnabled && <ChatDepthPicker depth={settings.application.explanationDepth} disabled={isPending} onSelect={onExplanationDepthChange} />}
         </StudyHeader>
@@ -3962,7 +4016,7 @@ function ChatScreen({
                     explanationError={explanationError?.answerId === message.id ? explanationError.text : undefined}
                     explanationErrorView={explanationError?.answerId === message.id ? explanationError.view : undefined}
                     onSelectExplanationView={(view) => selectExplanationView(message.id, view)}
-                    onSelectFollowUp={handleUseFollowUpSuggestion}
+                    onSelectFollowUp={handleUseFollowUpSuggestion} onWriteFollowUp={() => composerInputRef.current?.focus()}
                     onToggleSources={() => {
                       setFocusedAnswerId(message.id)
                       sourcePreview.dismiss()
@@ -3980,7 +4034,14 @@ function ChatScreen({
                 onUse={handleUseFollowUpSuggestion} onSave={questions => onChatStateChange(current => ({ ...current,
                   conversations: current.conversations.map(conversation => conversation.id === activeConversation.id
                     ? { ...conversation, practiceSuggestions: questions } : conversation) }))} />}
-            {chatError && <div className="chat-error-banner"><p>{chatError}</p>
+            {chatFailure && <RecoveryNotice failure={chatFailure} actions={{
+              retry: { label: 'Retry answer', run: async () => { const last = [...activeConversation.messages].reverse().find(m => m.role === 'user'); if (last) await submitPrompt(last.text, last.id, last.selectedPassage) } },
+              connect: { label: selectedModel?.engine === 'remote' ? 'Reconnect cloud model' : 'Open Ollama', run: async () => { if (selectedModel?.engine === 'remote') onConnectCloud(selectedModel); else await window.tokensmith?.openOllamaApp() } },
+              'choose-model': { label: 'Choose another model', run: () => openModelPicker(value => value + 1) },
+              edit: { label: 'Edit question', run: () => { const last = [...activeConversation.messages].reverse().find(m => m.role === 'user'); if (last) setEditingQuestionId(last.id) } },
+              library: { label: 'Open Libraries', run: onOpenLibrary }, documents: { label: 'Choose documents', run: () => setMaterialsOpen(true) }
+            }}><p>Your conversation and library documents remain available.</p></RecoveryNotice>}
+            {chatError && !chatFailure && <div className="chat-error-banner"><p>{chatError}</p>
               {selectedModel && isCloudGenerator(selectedModel) && <button className="secondary-action" type="button" onClick={() => onConnectCloud(selectedModel)}>Check cloud connection</button>}
             </div>}
             {selectedModel && isCloudGenerator(selectedModel) && selectedModel.status !== 'ready' &&
@@ -4006,6 +4067,7 @@ function ChatScreen({
         </div>
       </section>
 
+      <SourceRecovery reader={reader} onLibrary={onOpenLibrary} />
       {passage ? <SourcePane state={passage} open={materialsOpen} error={reader.error}
         loading={reader.loading} onMove={direction => { reader.close(); sourcePreview.move(direction) }} onClose={() => { sourcePreview.dismiss(); reader.close(); setMaterialsOpen(false) }}
         onDocuments={() => { sourcePreview.dismiss(); reader.close() }}
@@ -4303,6 +4365,7 @@ function AssistantMessage({
   explanationErrorView,
   onSelectExplanationView,
   onSelectFollowUp,
+  onWriteFollowUp,
   onToggleSources
 }: {
   expanded: boolean
@@ -4317,6 +4380,7 @@ function AssistantMessage({
   explanationError?: string
   explanationErrorView?: AnswerView
   onSelectExplanationView: (view: AnswerView) => void
+  onWriteFollowUp: () => void
   onSelectFollowUp: (suggestion: string) => void
   onToggleSources: () => void
 }) {
@@ -4366,7 +4430,7 @@ function AssistantMessage({
             </div>
           </section>
         )}
-        {suggestionOwner.followUpError && <p className="follow-up-error">{suggestionOwner.followUpError}</p>}
+        {suggestionOwner.followUpError && <p className="follow-up-error">{suggestionOwner.followUpError} <button type="button" disabled={suggestionsDisabled} onClick={onWriteFollowUp}>Write a follow-up question</button></p>}
         {sources.length > 0 && (
           <>
             <button
@@ -4836,11 +4900,13 @@ function createIndexingCollection(
 }
 
 function LibraryScreen(props: Omit<React.ComponentProps<typeof CollectionLibrary>, 'onOpenSource'>) {
+  const [libraryListRequest, showLibraryList] = useState(0)
   const reader = useSourceReader(readSourceDocument)
   useEffect(() => { reader.close() }, [props.collections.filter(c => c.loaded).map(c => c.id).join('|')])
   return <>
-    <CollectionLibrary {...props} onOpenSource={(source, sources) => { void reader.open(source, sources) }} />
-    {reader.error && !reader.state && <p className="inline-error" role="alert">{reader.error}</p>}
+    <CollectionLibrary key={libraryListRequest} {...props} onOpenSource={(source, sources) => { void reader.open(source, sources) }} />
+    <SourceRecovery reader={reader} onLibrary={() => { reader.close(); showLibraryList(value => value + 1) }} />
+    {reader.error && !reader.failure && !reader.state && <p className="inline-error" role="alert">{reader.error}</p>}
     {reader.state && <SourceDocumentReader state={reader.state} navigation={reader.navigation} onClose={reader.close} />}
   </>
 }

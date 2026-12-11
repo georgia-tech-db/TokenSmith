@@ -1,3 +1,4 @@
+import { appError, classifyFailure, errorMessage as displayError } from '../../shared/app-errors'
 import { isMacAppStore, assertOllamaManagementAllowed } from '../distribution'
 import { observeModelLoading } from './model-loading'
 import { app, BrowserWindow, shell } from 'electron'
@@ -212,7 +213,7 @@ async function responseErrorDetail(response: Response): Promise<string> {
 }
 
 function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback
+  return error instanceof Error ? displayError(error) : fallback
 }
 
 function isMissingOllamaModelError(status: number, detail: string): boolean {
@@ -901,10 +902,19 @@ async function requestOllamaChatCompletion(
     })
 
     if (!response.ok) {
-      throw new Error(`Ollama chat failed with HTTP ${response.status}${await responseErrorDetail(response)}.`)
+      const detail = await responseErrorDetail(response)
+      const failure = classifyFailure(detail, 'local-chat')
+      const code = failure.code !== 'TS-APP-999' ? failure.code : isMissingOllamaModelError(response.status, detail)
+        ? 'TS-MODEL-002' : response.status === 400 ? 'TS-MODEL-008' : 'TS-MODEL-001'
+      throw appError(code, { modelName, operation: 'generation' })
     }
 
     return (await response.json()) as OllamaChatResponse
+  }).catch(reason => {
+    if (!overrides.signal?.aborted && timeout.aborted) throw appError('TS-MODEL-003', { modelName, operation: 'generation' })
+    if (!overrides.signal?.aborted && reason instanceof TypeError) throw appError('TS-MODEL-001', { modelName })
+    if (!overrides.signal?.aborted && reason instanceof SyntaxError) throw appError('TS-MODEL-006', { modelName })
+    throw reason
   })
 }
 

@@ -1,0 +1,30 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "pilot-databases-03-immediate",
+  "revision": "1",
+  "courseId": "pilot-databases",
+  "title": "B+ tree splits · Immediate check",
+  "questions": [
+    {
+      "id": "two-changes-one-branch",
+      "text": "Use bottom-up B+ tree insertion with no sibling redistribution. Two different leaves under the same parent each split, in order. Initially their parent holds 3 of 4 separators and the root above it holds 4 of 4. Which leaf split, if either, increases the height? Trace what each one does to the parent and root.",
+      "format": "short_answer",
+      "feedback": "on_completion",
+      "explanation": "Only the second increases height. The first fills the parent’s fourth slot and leaves the root unchanged. The second takes the parent to five and causes its split. The promoted separator takes the root to five, so it splits and a new root adds one level.",
+      "criteria": [
+        "First event takes the parent to 4 of 4.",
+        "First event sends nothing to the root.",
+        "Second event takes the parent to 5 and sends a separator to the root.",
+        "Second event takes the root to 5 and adds one level."
+      ],
+      "concept": {
+        "id": "split-propagation",
+        "title": "B+ tree splits"
+      },
+      "references": [
+        "https://cs186berkeley.net/notes/note4/"
+      ]
+    }
+  ]
+}

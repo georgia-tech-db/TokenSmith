@@ -32,7 +32,7 @@ export function createBookPreparation(deps: BookPreparationDependencies) {
         signal.throwIfAborted()
         const state = await deps.state()
         const model = options?.preparationModel ?? (state && preparationGenerator(state.models, options?.preparation?.modelId, state.settings?.application.defaultModelId, options?.preparation?.ocr))
-        if (!state || (preparationNeedsModel(options?.preparation ?? defaultPreparation()) && (!model || model.status !== 'ready' || model.role === 'embedder' || !['ollama', 'remote'].includes(model.engine)))) throw new Error('Choose an available preparation model in Libraries. Gemma 4 E4B is the default.')
+        if (!state || (preparationNeedsModel(options?.preparation ?? defaultPreparation()) && (!model || model.status !== 'ready' || model.role === 'embedder' || !['ollama', 'remote'].includes(model.engine)))) throw new Error('Choose an available local or cloud preparation model in Libraries.')
         const material = topicsOnly ? (await deps.materials?.())?.find(item => item.id === id) : await deps.index(id, path, embedder, { ...options, preparationModel: model ?? undefined }, p => deps.progress({ ...p,
           phase: p.phase === 'complete' ? (options?.preparation?.extractTopics === false ? 'saving' : 'topics') : p.phase, percent: Math.min(75, p.percent * 0.75),
           message: p.phase === 'complete' ? (options?.preparation?.extractTopics === false ? 'Finishing preparation' : 'Preparing chapter topics') : p.message }))

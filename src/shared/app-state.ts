@@ -254,6 +254,7 @@ export interface TokenSmithSettings {
 }
 
 export interface AppStateSnapshot {
+  pendingInitialLibraryId?: string
   collectionFormatVersion?: 1
   version: 1
   appVersion: string

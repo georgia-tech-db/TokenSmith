@@ -47,10 +47,11 @@ export interface TokenSmithBridge {
   pickLibrary: () => Promise<PickMaterialFolderResult>
   loadCollection: (path: string) => Promise<import('./collections').Collection[]>
   exportLibrary: (id: string) => Promise<boolean>
+  libraryEmbeddingModels: (models: LocalModel[]) => Promise<{ id: string; key: string; available: boolean }[]>
   importLibrary: () => Promise<import('./collections').Collection[] | null>
   deleteLibrary: (id: string) => Promise<import('./collections').Collection[] | null>
   unloadCollection: (id: string) => Promise<import('./collections').Collection[]>
-  locateCollectionFolder: (materialId: string, path: string) => Promise<void>
+  locateCollectionFolder: (materialId: string, path: string, sourcePath?: string) => Promise<void>
   extractLibraryTopics: (materialId: string, model?: LocalModel) => Promise<CourseMaterial>
   loadTopicInventory: (collectionId: string) => Promise<import('./topic-inventory').TopicInventory | null>
   getModelContextMetadata: (model: LocalModel) => Promise<import('./model-context').ModelContextMetadata>
@@ -96,7 +97,7 @@ export interface TokenSmithBridge {
   listMaterials: () => Promise<CourseMaterial[]>
   setMaterialEnabled: (materialId: string, isActive: boolean) => Promise<void>
   removeMaterial: (materialId: string, materialPath?: string) => Promise<void>
-  getOllamaStatus: () => Promise<OllamaStatus>
+  getOllamaStatus: (baseUrl?: string) => Promise<OllamaStatus>
   openOllamaDownloadPage: () => Promise<void>
   openOllamaApp: () => Promise<OllamaOpenResult>
   startOllamaService: () => Promise<OllamaOpenResult>

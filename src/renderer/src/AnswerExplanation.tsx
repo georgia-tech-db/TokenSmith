@@ -68,6 +68,6 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
       </button>}
     </div>}
     {!pending && plan && planOpen && <QueryPlanPanel plan={plan} panelId={panelId} answerReadyMs={displayed.responseDurationMs} />}
-    {error && !pending && <p className="answer-simplify-error" role="alert">{error}</p>}
+    {error && !pending && <div className="answer-simplify-error" role="alert"><p>{error}</p>{(errorView === 'reasoning' ? onReasoning : onSimplify) && <button type="button" className="secondary-action" disabled={disabled} onClick={errorView === 'reasoning' ? onReasoning : onSimplify}>Retry explanation</button>}</div>}
   </div>
 }

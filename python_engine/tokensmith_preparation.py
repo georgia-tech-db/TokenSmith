@@ -1,6 +1,11 @@
 """LLM boundary selection over immutable source spans; no generated source text."""
 from __future__ import annotations
 
+try:
+    from tokensmith_errors import RecoveryError, coded_error, provider_error
+except ImportError:
+    from python_engine.tokensmith_errors import RecoveryError, coded_error, provider_error
+
 import base64
 import hashlib
 import json
@@ -176,12 +181,14 @@ def prepare_blocks(blocks: list[dict], complete: Callable, cache: Path,
                     proposal = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', proposal.strip()))
                 write_json(entry, proposal)
                 break
+            except RecoveryError:
+                raise
             except (ValueError, TypeError, KeyError) as exc:
                 rejected = (proposal if isinstance(proposal, str) else json.dumps(proposal))[:4000]
                 proposal, error = None, str(exc)
                 progress(cursor, len(blocks), f'Retrying invalid boundaries: {error}')
         if proposal is None:
-            raise ValueError('AI preparation could not produce valid boundaries after three attempts. ' + error)
+            raise coded_error('TS-PREP-002', 'AI preparation could not produce valid boundaries after three attempts.')
         by_id = {b['id']: index for index, b in enumerate(window)}
         start = 0
         for i, group in enumerate(groups):
@@ -218,7 +225,7 @@ def completion_client(model: dict) -> Callable:
     if engine not in ('remote', 'ollama'):
         raise ValueError('Choose an available chat model for AI preparation in collection settings.')
     if engine == 'remote' and not model.get('apiKey'):
-        raise ValueError('Reconnect the preparation model in Models before preparing this collection.')
+        raise coded_error('TS-CLOUD-001', 'Reconnect the preparation model in Models before preparing this collection.', modelId=model.get('id'), operation='preparation')
 
     prepared_contexts = set()
     def prepare(*, image=False, progress=lambda message: None):
@@ -279,19 +286,19 @@ def completion_client(model: dict) -> Callable:
             with urllib.request.urlopen(request, timeout=900 if image is not None else 150) as response:
                 result = json.load(response)
         except urllib.error.HTTPError as exc:
-            detail = ' PDF AI preparation requires a model that accepts images.' if image is not None else ''
-            raise ValueError(f'Preparation model returned HTTP {exc.code}. Check its connection and model settings.' + detail) from None
+            detail = exc.read(4096).decode('utf-8', errors='replace')
+            raise provider_error(exc.code, detail, model, 'preparation') from None
         except TimeoutError:
-            raise ValueError('The preparation model took too long to respond. Pause other model jobs or choose a faster model, then resume.') from None
+            raise coded_error('TS-MODEL-003', 'The preparation model took too long to respond. Pause other model jobs or choose a faster model, then resume.', modelId=model.get('id'), modelName=model.get('name'), operation='preparation') from None
         except urllib.error.URLError as exc:
-            raise ValueError('The preparation model could not be reached. Start or reconnect it, then resume.') from None
+            raise coded_error('TS-CLOUD-005' if engine == 'remote' else 'TS-MODEL-001', 'The preparation model could not be reached.', modelId=model.get('id'), operation='preparation') from None
         if engine == 'ollama':
             if result.get('done_reason') == 'length':
-                raise ValueError('The preparation response was cut short because the model reached its output limit. Try another preparation model, then resume.')
+                raise coded_error('TS-MODEL-007', 'The preparation response was cut short because the model reached its output limit. Try another preparation model, then resume.')
             return result.get('message', {}).get('content', '')
         choice = (result.get('choices') or [{}])[0]
         if choice.get('finish_reason') == 'length':
-            raise ValueError('The preparation response was cut short. Choose a model with a larger output limit.')
+            raise coded_error('TS-MODEL-007', 'The preparation response was cut short. Choose a model with a larger output limit.')
         return choice.get('message', {}).get('content', '')
     complete.prepare = prepare
     return complete

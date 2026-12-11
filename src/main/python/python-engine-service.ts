@@ -1,5 +1,9 @@
+import { getOllamaStatus } from '../engine/ollama-service'
+import { defaultOllamaBaseUrl, installedEmbeddingModel } from '../../shared/ollama'
+import { appError } from '../../shared/app-errors'
 import { readCurrentCollection } from '../collections/collection-read'
 import { observeModelLoading } from '../engine/model-loading'
+import { withEmbeddingContextMetadata } from '../engine/model-context-metadata'
 import { localDocuments, qualifyMaterial, qualifyDocument, qualifySource, mergeCollectionSources } from '../collections/collection-routing'
 import { CollectionRegistry, type MountedCollection } from '../collections/collection-registry'
 import { collectionMaterialId, splitMaterialId } from '../../shared/collections'
@@ -11,7 +15,7 @@ import { modelWithRememberedRemoteApiKey } from '../engine/remote-model-secrets'
 import { app, BrowserWindow } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve, relative, isAbsolute } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { ChatSource, CourseMaterial, LocalModel, MaterialIndexProgress, SearchMode } from '../../shared/app-state'
 import type { CleaningPreviewResult, LibrarySearchResult, TokenSmithLogFile } from '../../shared/engine'
@@ -22,6 +26,7 @@ interface PythonRequest {
   id: string
   command:
     | 'health'
+    | 'embedding_model_keys'
     | 'library_export_plan'
     | 'library_export'
     | 'library_import'
@@ -672,6 +677,8 @@ export async function indexMaterialWithPython(
 ): Promise<CourseMaterial> {
   if (!materialId) throw new Error('Open a library before adding documents.')
   const { collection, localId } = collections().forMaterial(materialId)
+  const embeddingModel = resolveEmbeddingModel(model)
+  const resolvedModel = embeddingModel ? await withEmbeddingContextMetadata(embeddingModel) : undefined
   await collections().revise(collection)
   collections().current(collection)
   const result = await requestPython<IndexMaterialResult>(
@@ -683,7 +690,7 @@ export async function indexMaterialWithPython(
       title: options?.title,
       cleaningProfileId: options?.cleaningProfileId,
       cleaningRuleIds: options?.cleaningRuleIds,
-      model: resolveEmbeddingModel(model),
+      model: resolvedModel,
       preparation: options?.preparation,
       preparationModel: options?.preparationModel ? modelWithRememberedRemoteApiKey(options.preparationModel) : undefined,
       embeddingGpuEnabled: normalizeEmbeddingGpuEnabled(options?.embeddingGpuEnabled),
@@ -804,7 +811,7 @@ export async function listIndexedMaterialsWithPython(): Promise<CourseMaterial[]
     const topicsReady = inventory?.complete && inventory.indexRevision === collection.indexRevision
     return result.materials.map(material => qualifyMaterial(collections(), collection, material.status === 'ready' && material.preparation?.extractTopics !== false && !topicsReady ? {
       ...material, status: 'needsReview', detail: 'Chapter topics need preparation',
-      error: 'Finish or resume book preparation to generate chapter topics.'
+      error: appError('TS-PREP-006').message
     } : material))
   }))
   return results.flat()
@@ -851,12 +858,20 @@ export async function resolveSourceDocumentWithPython(source: ChatSource): Promi
     thumbnailPath: result.source.thumbnailPath ? collections().sourcePath(collection, result.source.thumbnailPath) : undefined }
 }
 
-export async function locateCollectionFolder(materialId: string, path: string): Promise<void> {
+export async function locateCollectionFolder(materialId: string, path: string, sourcePath?: string): Promise<void> {
   const { collection, localId } = collections().forMaterial(materialId)
   const result = await storeRequest<ListMaterialsResult>(collection, 'list_materials', {})
   const material = result.materials.find(m => m.id === localId)
   if (!material?.path) throw new Error('This document is no longer in the library.')
-  await collections().locateFolder(materialId, resolve(collection.path, material.kind === 'folder' ? material.path : dirname(material.path)), path)
+  const from = resolve(collection.path, material.kind === 'folder' ? material.path : dirname(material.path))
+  const original = sourcePath || (material.kind !== 'folder' ? resolve(collection.path, material.path) : undefined)
+  if (original) {
+    const suffix = relative(from, resolve(collection.path, original))
+    if (suffix.startsWith('..') || isAbsolute(suffix) || !existsSync(resolve(path, suffix)) || !statSync(resolve(path, suffix)).isFile()) {
+      throw new Error('The original file is not in this folder. Choose the original document folder, keeping its filenames and subfolders.')
+    }
+  }
+  await collections().locateFolder(materialId, from, path)
 }
 
 
@@ -867,6 +882,25 @@ export async function exportLibraryWithPython(id: string, destination: string): 
       collections().sourcePath(collection, document.path, document.materialId)]))
     await requestPython('library_export', { userDataPath: collection.path, destination, sources }, 600_000)
   })
+}
+
+export async function libraryEmbeddingModels(configured: LocalModel[]) {
+  const models = resolveEmbeddingModels(configured)
+  if (!models.length) return []
+  const specs = models.map(({ id, engine, role, providerId, baseUrl, remoteModelName, ollamaBaseUrl, ollamaModelName }) =>
+    ({ id, engine, role, providerId, baseUrl, remoteModelName, ollamaBaseUrl, ollamaModelName }))
+  const endpoints = new Map<string, ReturnType<typeof getOllamaStatus>>()
+  const keys = await requestPython<Record<string, string>>('embedding_model_keys', { models: specs })
+  return Promise.all(models.map(async model => {
+    let available = Boolean(model.apiKey)
+    if (model.engine === 'ollama') {
+      const url = model.ollamaBaseUrl || model.baseUrl || defaultOllamaBaseUrl
+      if (!endpoints.has(url)) endpoints.set(url, getOllamaStatus(url))
+      const status = await endpoints.get(url)!
+      available = Boolean(installedEmbeddingModel(status.models, model.ollamaModelName || ''))
+    }
+    return { id: model.id, key: keys[model.id], available: available && model.status === 'ready' }
+  }))
 }
 
 export async function importLibraryWithPython(archive: string, path: string, collectionId: string): Promise<void> {

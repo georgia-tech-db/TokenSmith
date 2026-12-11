@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronDown, ChevronRight, ListTree, SendHorizonal } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronDown, ChevronRight, Upload } from 'lucide-react'
 import './study-buttons.css'
+import { classifyFailure } from '@shared/app-errors'
+import { RecoveryNotice } from './RecoveryNotice'
 import type { CourseMaterial } from '@shared/app-state'
 import type { PracticeMasteryRecord, PracticeSession, PracticeTopic } from '@shared/practice'
 import { practiceConceptKey } from '@shared/practice-study'
@@ -11,18 +13,22 @@ import { loadSavedTopics } from '../../shared/saved-topics'
 import { practiceTopicKey } from '@shared/practice-question-plan'
 import type { InventoryTopic } from '../../shared/topic-inventory'
 
-export function PracticeTopicPicker({ isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics }: {
+export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics, onChooseModel, onConnectModel, onLibrary, onDocuments }: {
   isActive: boolean; ready: boolean; disabled: boolean; scope: StudyDocumentRef[]; materials: CourseMaterial[]
+  children?: ReactNode; busy?: boolean; onOpenFile?: () => void
   sessions: PracticeSession[]
   masteryRecords?: PracticeMasteryRecord[]
+  onChooseModel?: () => void; onConnectModel?: () => void; onLibrary?: () => void; onDocuments?: () => void
   onExtractTopics?: () => Promise<void>
   onChoose: (topic: PracticeTopic) => void
   onChooseTopics: (title: string, topics: PracticeTopic[]) => void
 }) {
+  const [topicText, setTopicText] = useState('')
+  const canStart = !disabled && !busy && Boolean(topicText.trim())
   const [extracting, setExtracting] = useState(false)
+  const [extractionFailed, setExtractionFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
-  const [text, setText] = useState('')
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [chapterId, setChapterId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -79,16 +85,26 @@ export function PracticeTopicPicker({ isActive, ready, disabled, scope, material
     setTopics([]); setSelectedKeys([]); setChapterId(null); setSearch(''); setFilter('all'); setExpandedTopic(null)
     if (!ready || !isActive || !window.tokensmith) return
     let active = true
-    setError(''); setStatus('loading')
+    setError(''); setExtractionFailed(false); setStatus('loading')
     void loadSavedTopics(window.tokensmith, scope, materials).then(topics => {
       if (active) { setTopics(topics); setStatus('ready') }
     }).catch(reason => { if (active) { setError((reason as Error).message); setStatus('error') } })
     return () => { active = false }
   }, [isActive, ready, key, reload])
+  async function extract() {
+    if (!onExtractTopics) return
+    setExtracting(true)
+    try { await onExtractTopics(); setReload(value => value + 1) }
+    catch (reason) { setExtractionFailed(true); setError(reason instanceof Error ? reason.message : 'Could not extract topics.'); setStatus('error') }
+    finally { setExtracting(false) }
+  }
+  const topicFailure = error ? classifyFailure(error, 'practice') : { code: 'TS-PRACTICE-002' as const }
   return <div className="practice-topic-picker">
     {chapter && <button className="practice-link practice-chapter-back" type="button" onClick={() => navigate(null)}><ArrowLeft size={16} aria-hidden="true" />All chapters</button>}
-    <h1 ref={heading} tabIndex={-1}>{chapter?.title ?? 'What would you like to practice?'}</h1>
-    {!chapter && <p className="practice-muted">Select a chapter to practice all its topics, or open it to choose individual topics.</p>}
+    <div className="practice-row practice-between"><h1 ref={heading} tabIndex={-1}>{chapter?.title ?? 'What would you like to practice?'}</h1>
+      {onOpenFile && <button type="button" className="study-action-button" disabled={busy} onClick={onOpenFile}><Upload size={16} aria-hidden="true" />Open practice file</button>}
+    </div>
+    {!chapter && chapters.length > 0 && <p className="practice-muted">Select a chapter to practice all its topics, or open it to choose individual topics.</p>}
     {chapterProgress && <div className="practice-chapter-progress">
       <div><MasteryMeter score={chapterProgress.score} label="Chapter progress" />
         <small className="practice-muted" title="Unassessed topics contribute zero to chapter progress.">{chapterProgress.assessed} of {chapterProgress.total} topics assessed</small></div>
@@ -151,21 +167,29 @@ export function PracticeTopicPicker({ isActive, ready, disabled, scope, material
         </div>
       </>}
     </div>}
-    {ready && status === 'ready' && topics.length === 0 && <p className="practice-muted">No saved topics for the selected documents.</p>}
-    {ready && (status === 'error' || (status === 'ready' && topics.length === 0)) && <div className="practice-topic-extraction" role="status"><p className="practice-muted">{error}</p>
-      {onExtractTopics && <button className="practice-button is-primary" type="button" disabled={extracting || disabled} onClick={async () => {
-        setExtracting(true)
-        try { await onExtractTopics(); setReload(value => value + 1) }
-        catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not extract topics.') }
-        finally { setExtracting(false) }
-      }}><ListTree size={16} aria-hidden="true" />{extracting ? 'Extracting topics…' : 'Extract topics'}</button>}
+    {ready && (status === 'error' || (status === 'ready' && topics.length === 0)) && <div className="practice-topic-extraction">
+      <RecoveryNotice role={topicFailure.code === 'TS-PRACTICE-002' ? 'status' : 'alert'} failure={topicFailure} disabled={extracting} actions={{
+        retry: extractionFailed && onExtractTopics ? { label: 'Retry topic extraction', run: extract } : { label: 'Reload topics', run: () => setReload(value => value + 1) },
+        extract: onExtractTopics && !disabled ? { label: 'Extract topics', run: extract } : undefined,
+        'choose-model': onChooseModel && { label: 'Choose preparation model', run: onChooseModel },
+        connect: onConnectModel && { label: 'Check model connection', run: onConnectModel },
+        library: onLibrary && { label: 'Open Libraries', run: onLibrary },
+        documents: onDocuments && { label: 'Change documents', run: onDocuments },
+        topic: { label: 'Enter your own topic', run: () => document.getElementById('practice-topic')?.focus() }
+      }} />
+      {extracting && <p role="status">Extracting topics…</p>}
     </div>}
-    <form onSubmit={event => { event.preventDefault(); if (!disabled && text.trim()) onChoose({ title: text.trim() }) }}>
+    <form onSubmit={event => {
+      event.preventDefault()
+      if (canStart) onChoose({ title: topicText.trim() })
+    }}>
       <label htmlFor="practice-topic">Your topic</label>
       <div className="composer">
-        <input id="practice-topic" value={text} maxLength={300} onChange={event => setText(event.target.value)} placeholder="Type a topic to practice..." />
-        <button className="send-button" type="submit" disabled={disabled || !text.trim()} aria-label="Start practice" title="Start practice"><SendHorizonal size={21} aria-hidden="true" /></button>
+        <input id="practice-topic" value={topicText} maxLength={300} onChange={event => setTopicText(event.target.value)}
+          placeholder="Type a topic to practice…" />
+        <button className="practice-button is-primary" type="submit" disabled={!canStart}>Start practice</button>
       </div>
     </form>
+    {children}
   </div>
 }

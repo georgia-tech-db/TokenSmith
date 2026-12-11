@@ -1,8 +1,10 @@
-import { SecurityScopedFiles } from './security-scoped-files'
-import type { OpenDialogOptions, SaveDialogOptions } from 'electron'
+import { practiceRecordFilename } from '../shared/practice-file'
+import { appError, saveFailure } from '../shared/app-errors'
 import { randomUUID } from 'node:crypto'
 import { withModelLoadingProgress } from './engine/model-loading'
 import { createBookPreparation } from './collections/book-preparation'
+import { SecurityScopedFiles } from './security-scoped-files'
+import type { OpenDialogOptions, SaveDialogOptions } from 'electron'
 import { isMacAppStore } from './distribution'
 import { createStateWriter } from './atomic-state'
 import { materialCollectionId } from '../shared/collections'
@@ -18,6 +20,7 @@ import {
   collections,
   exportLibraryWithPython,
   importLibraryWithPython,
+  libraryEmbeddingModels,
   cancelCollectionIndexing,
   locateCollectionFolder,
   cancelMaterialIndexingWithPython,
@@ -194,7 +197,8 @@ async function saveAppState(state: AppStateSnapshot): Promise<AppStateSnapshot> 
   rememberRemoteModelApiKeys(state.models)
   const safeState = sanitizeAppStateSecrets(removeRetiredModelState({ ...state, collectionFormatVersion: 1 }))
 
-  await writeStateSnapshot(statePath, JSON.stringify(safeState, null, 2))
+  try { await writeStateSnapshot(statePath, JSON.stringify(safeState, null, 2)) }
+  catch (reason) { const failure = saveFailure(reason); throw appError(failure.code, failure) }
 
   return safeState
 }
@@ -342,7 +346,7 @@ async function resolveIndexedPdfSource(source: ChatSource): Promise<IndexedPdfSo
 
     const pdfStat = existsSync(pdfPath) ? statSync(pdfPath) : undefined
     if (!pdfStat?.isFile()) {
-      throw new Error('The original PDF is unavailable. Use Locate files in Library to find it.')
+      throw appError('TS-FILE-002', { materialId: source.materialId, operation: 'read' })
     }
 
     return {
@@ -441,7 +445,7 @@ async function getMarkdownForSource(source: ChatSource): Promise<MarkdownSourceD
 
   const markdownStat = existsSync(markdownPath) ? statSync(markdownPath) : undefined
   if (!markdownStat?.isFile()) {
-    throw new Error('The original document is unavailable. Use Locate files in Library to find it.')
+    throw appError('TS-FILE-002', { materialId: source.materialId, operation: 'read' })
   }
 
   return {
@@ -516,9 +520,10 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('state:load', () => loadAppState())
   ipcMain.handle('practice:export-record', async (_event, record: string) => {
-    const content = JSON.stringify(JSON.parse(record), null, 2)
-    const result = await saveFileDialog({ title: 'Export practice record',
-      defaultPath: 'tokensmith-practice.json', filters: [{ name: 'JSON', extensions: ['json'] }] })
+    const value = JSON.parse(record)
+    const content = JSON.stringify(value, null, 2)
+    const result = await saveFileDialog({ title: 'Save practice record',
+      defaultPath: practiceRecordFilename, filters: [{ name: 'JSON', extensions: ['json'] }] })
     if (result.canceled || !result.filePath) return false
     await writeFile(result.filePath, content, 'utf8')
     return true
@@ -638,7 +643,7 @@ app.whenReady().then(async () => {
       await cancelCollectionIndexing(id)
     })
   })
-  ipcMain.handle('collections:locate-folder', (_event, materialId: string, path: string) => locateCollectionFolder(materialId, path))
+  ipcMain.handle('collections:locate-folder', (_event, materialId: string, path: string, sourcePath?: string) => locateCollectionFolder(materialId, path, sourcePath))
   ipcMain.handle('collections:topic-inventory', (_event, id: string) => collections().topicInventory(id))
   ipcMain.handle('library:pick-materials', () => pickMaterials())
   ipcMain.handle('library:pick-document-folder', () => pickDocumentSource())
@@ -694,7 +699,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('library:remove-material', (_event, materialId: string, materialPath?: string) =>
     removeMaterialWithPython(materialId, materialPath)
   )
-  ipcMain.handle('ollama:status', () => getOllamaStatus())
+  ipcMain.handle('libraries:embedding-models', (_event, models: LocalModel[]) => libraryEmbeddingModels(models))
+  ipcMain.handle('ollama:status', (_event, baseUrl?: string) => getOllamaStatus(baseUrl))
   ipcMain.handle('models:context-metadata', (_event, model: LocalModel) =>
     getModelContextMetadata(model.engine === 'remote' ? modelWithRememberedRemoteApiKey(model) : model)
   )

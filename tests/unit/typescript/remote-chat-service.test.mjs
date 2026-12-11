@@ -318,13 +318,13 @@ test('runRemoteStudyEngine surfaces follow-up generation failures without replac
 
     assert.equal(response.text, 'Atomicity makes a transaction all-or-nothing.')
     assert.deepEqual(response.followUpSuggestions, undefined)
-    assert.match(response.followUpError, /suggestion model failed/)
+    assert.match(response.followUpError, /cloud service could not be reached/)
     assert.equal(response.latencyTrace.spans.at(-1).stage, 'Follow-up suggestions')
     assert.equal(response.latencyTrace.spans.at(-1).status, 'error')
   })
 })
 
-test('runRemoteStudyEngine includes the remote endpoint and model when a provider returns an error', async () => {
+test('runRemoteStudyEngine identifies the unavailable model without exposing provider response details', async () => {
   await withMockFetch(async () => ({
     ok: false,
     status: 404,
@@ -340,7 +340,7 @@ test('runRemoteStudyEngine includes the remote endpoint and model when a provide
         }),
         modelSettings: {}
       })),
-      /HTTP 404 at POST https:\/\/generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions using model gemini-2\.0-flash/
+      error => /TS-MODEL-002/.test(error.message) && /gemini-2\.0-flash/.test(error.message) && !error.message.includes('googleapis.com')
     )
   })
 })

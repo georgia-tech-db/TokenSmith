@@ -1,3 +1,4 @@
+import { appError, errorMessage as displayError, providerFailure, retryTime } from '../../shared/app-errors'
 import type { LocalModel, ModelRuntimeSettings } from '../../shared/app-state'
 import { writeTokenSmithLog } from '../python/python-engine-service'
 import type {
@@ -64,7 +65,7 @@ function normalizeBaseUrl(baseUrl: string): string {
 }
 
 function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback
+  return error instanceof Error ? displayError(error) : fallback
 }
 
 function remoteCompletionDetails(payload?: OpenAiCompatibleChatResponse): Record<string, string | number> | undefined {
@@ -106,23 +107,9 @@ function assertRemoteModel(model: LocalModel): asserts model is LocalModel & {
   baseUrl: string
   remoteModelName: string
 } {
+  if (model.engine === 'remote' && !model.apiKey) throw appError('TS-CLOUD-001', { modelId: model.id, modelName: model.name })
   if (model.engine !== 'remote' || !model.apiKey || !model.baseUrl || !model.remoteModelName) {
-    throw new Error('Remote model configuration is incomplete.')
-  }
-}
-
-function redactSecret(text: string, secret?: string): string {
-  const cleanedSecret = secret?.trim()
-  return cleanedSecret ? text.split(cleanedSecret).join('[redacted]') : text
-}
-
-async function responseErrorDetail(response: Response, secret?: string): Promise<string> {
-  try {
-    const text = await response.text()
-    const trimmed = text.trim()
-    return trimmed ? `: ${redactSecret(trimmed.slice(0, 500), secret)}` : ''
-  } catch {
-    return ''
+    throw appError('TS-CLOUD-007', { modelId: model.id })
   }
 }
 
@@ -131,45 +118,54 @@ async function runRemoteChatCompletion(
   messages: StudyChatMessage[],
   overrides: RemoteCompletionOverrides = {}
 ): Promise<string> {
-  const requestedTokens = overrides.maxTokens ?? config.settings?.maxLength
-  const maxTokens = config.maxOutputTokens ? Math.min(requestedTokens ?? config.maxOutputTokens, config.maxOutputTokens) : requestedTokens
-  const response = await remoteGeneratorFetch(config.endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${config.apiKey.trim()}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    },
-    signal: overrides.signal
-      ? AbortSignal.any([overrides.signal, AbortSignal.timeout(180_000)])
-      : AbortSignal.timeout(180_000),
-    body: JSON.stringify({
-      model: config.modelName,
-      messages,
-      ...remoteChatParameters(config.endpoint, config.modelName,
-        maxTokens,
-        overrides.temperature ?? config.settings?.temperature, config.settings?.topP)
+  const timeout = AbortSignal.timeout(180_000)
+  try {
+    const requestedTokens = overrides.maxTokens ?? config.settings?.maxLength
+    const maxTokens = config.maxOutputTokens ? Math.min(requestedTokens ?? config.maxOutputTokens, config.maxOutputTokens) : requestedTokens
+    const response = await remoteGeneratorFetch(config.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.apiKey.trim()}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      signal: overrides.signal
+        ? AbortSignal.any([overrides.signal, timeout])
+        : timeout,
+      body: JSON.stringify({
+        model: config.modelName,
+        messages,
+        ...remoteChatParameters(config.endpoint, config.modelName,
+          maxTokens,
+          overrides.temperature ?? config.settings?.temperature, config.settings?.topP)
+      })
     })
-  })
 
-  if (!response.ok) {
-    throw new Error(
-      `Remote model request failed with HTTP ${response.status} at POST ${config.endpoint} using model ${config.modelName}${await responseErrorDetail(response, config.apiKey)}.`
-    )
+    if (!response.ok) {
+      const detail = typeof response.text === 'function' ? await response.text().catch(() => '') : ''
+      const code = providerFailure(response.status, detail)
+      const retryAt = code === 'TS-CLOUD-004' ? retryTime(response.headers?.get('Retry-After')) : undefined
+      throw appError(code, { modelName: config.modelName, operation: 'generation', retryAt })
+    }
+
+    const payload = (await response.json()) as OpenAiCompatibleChatResponse
+    overrides.onComplete?.(payload)
+    if (overrides.requireComplete && payload.choices?.[0]?.finish_reason === 'length') {
+      throw appError('TS-MODEL-007', { modelName: config.modelName })
+    }
+    const text = payload.choices?.[0]?.message?.content ?? payload.choices?.[0]?.text ?? ''
+
+    if (!text.trim()) {
+      throw appError('TS-MODEL-006', { modelName: config.modelName })
+    }
+
+    return text.trim()
+  } catch (reason) {
+    if (!overrides.signal?.aborted && timeout.aborted) throw appError('TS-MODEL-003', { modelName: config.modelName, operation: 'generation' })
+    if (!overrides.signal?.aborted && reason instanceof SyntaxError) throw appError('TS-MODEL-006', { modelName: config.modelName })
+    if (!overrides.signal?.aborted && reason instanceof TypeError) throw appError('TS-CLOUD-005', { modelName: config.modelName })
+    throw reason
   }
-
-  const payload = (await response.json()) as OpenAiCompatibleChatResponse
-  overrides.onComplete?.(payload)
-  if (overrides.requireComplete && payload.choices?.[0]?.finish_reason === 'length') {
-    throw new Error('The model response exceeded its output limit.')
-  }
-  const text = payload.choices?.[0]?.message?.content ?? payload.choices?.[0]?.text ?? ''
-
-  if (!text.trim()) {
-    throw new Error('Remote model returned an empty response.')
-  }
-
-  return text.trim()
 }
 
 export async function resolveRemoteChatQuestion(request: EngineQuestionRewriteRequest, signal?: AbortSignal): Promise<QuestionRewrite> {

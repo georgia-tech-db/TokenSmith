@@ -19,6 +19,11 @@ embedding function. The exact model digest and Ollama version are pinned in
 of Ollama locally. A changed model tag fails validation instead of silently
 changing the benchmark.
 
+`npm test` also runs the [student twin](practice-studies.md#run-a-simulated-student-through-practice)
+through the desktop Practice screen. On headless Linux, use `xvfb-run -a npm test`.
+Run the twin alone with `npm run test:student-twin`. Pull request CI runs both
+learner profiles in the native desktop suite and collects their renderer coverage.
+
 ## Embedding Device Check
 
 With Ollama running and `nomic-embed-text:latest` installed:
@@ -230,12 +235,28 @@ badges track `main`, while each PR has its own check results.
 
 ## Coverage
 
-The two coverage badges report **unit-test line coverage** separately for
-frontend/Electron TypeScript and backend Python. TypeScript includes all of
+The two coverage badges report **automated-test line coverage** separately for
+frontend/Electron TypeScript and backend Python. TypeScript combines Node unit
+tests with Vitest/React Testing Library component and renderer integration tests,
+Electron main execution from the native suite, and renderer execution from
+the cloud onboarding and PDF recovery desktop journeys. Python reports unit tests.
+Source-mapped execution maps are merged before totals
+are calculated, so overlapping coverage is not counted twice. The report also
+shows a renderer-only subtotal and the unit/renderer-only result, so adding desktop
+instrumentation is distinguishable from additional unit test coverage. Browser-only
+setup checks are not included.
+The sandboxed preload remains in the denominator; its execution is not currently
+captured. Desktop hits are restricted to the unit/renderer source-line inventory,
+so bundle maps cannot inflate coverage with comments or erased types.
+TypeScript includes all of
 `src/`: UI, Electron main/preload, and shared modules, including untested files
-but excluding declarations. Python covers `python_engine/`. CI shows language
+but excluding declarations. The TypeScript compiler identifies type-only modules;
+they remain in the inventory with zero executable lines. Untested runtime modules
+remain in the denominator. Python covers `python_engine/`. CI shows language
 totals and per-file coverage. These are reporting metrics, not accuracy scores
-or minimum-coverage gates. Only a successful CI
+or global minimum-coverage gates. The library preparation form and model selector
+have focused 90% line / 80% branch regression thresholds. The cloud dialog and library
+workspace require 95% lines, with 85% and 80% branches respectively. Only a successful CI
 push on `main` publishes the badges and small report to `codex/coverage-badge`;
 PRs cannot overwrite it. No coverage artifacts or external-service secrets are needed.
 
@@ -245,6 +266,44 @@ To run coverage locally without modifying the packaged Python runtime:
 python3.12 -m pip install --target tmp/coverage-tools -r requirements-coverage.txt
 npm run coverage
 ```
+
+### Cloud onboarding regressions
+
+`npm run test:unit:renderer` exercises production React components and the App with
+controlled desktop replies. `npm run test:coverage:ts` runs Node and renderer tests
+and merges their coverage. To run only the new native cloud journey after building:
+
+```sh
+node tests/ui/cloud-onboarding-check.mjs
+node tests/ui/pdf-recovery-check.mjs
+```
+
+It also runs in `npm run test:setup:native` and CI. Use `xvfb-run -a` on Linux.
+Two fresh profiles import a small Markdown file and a generated text PDF through
+the real picker handler, preload, main process, Python parser, SQLite index, search,
+and cloud chat transport. A local OpenAI-compatible service supplies deterministic
+embeddings, boundaries, topic JSON, and answers. Assertions check evidence reaching
+the answer request and the returned citation, not generated-answer quality.
+Ollama installation/start/download actions fail the test; no model weights, real
+API keys, or paid service calls are used. Recovery covers rejected credentials,
+topic quota errors without re-embedding, retrying the first answer, and reconnecting session-only credentials after a full
+app restart without reimporting. Original
+files are checked byte-for-byte. Desktop/narrow screenshots are written to
+`/tmp/tokensmith-cloud-onboarding` (override with `CLOUD_ONBOARDING_OUTPUT`).
+
+The PDF recovery journey starts with an existing library, then imports real corrupt,
+zero-byte, password-protected, blank, and image-only PDFs. It checks actionable
+errors, source preservation, no billable preparation before readable content exists,
+replacement-file retry, and cloud OCR recovery. It also checks embedding failure,
+partial folder imports, preservation of the published index after a failed update,
+and forgetting/reconnecting credentials shared by chat and search. No OCR weights
+or paid API access are required; cloud transcription is a deterministic fixture.
+
+`npm run test:coverage:desktop` builds with source maps only for that test run and
+collects Electron V8 plus Playwright renderer coverage, then merges it with the
+existing Node and renderer maps. Run `test:coverage:ts` first. A fresh TypeScript-only
+run resets the combined report to those suites, preventing stale desktop coverage
+from being included silently. `npm run coverage` and CI run both in that order.
 
 ### AI passage embeddings
 
