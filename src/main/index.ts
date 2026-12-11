@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import { setPythonFileAccess } from './python/file-access'
 import { practiceRecordFilename } from '../shared/practice-file'
 import { appError, saveFailure } from '../shared/app-errors'
 import { randomUUID } from 'node:crypto'
@@ -497,10 +499,14 @@ app.setName(appName)
 
 app.whenReady().then(async () => {
   if (isMacAppStore()) {
+    const nativeRequire = createRequire(join(app.getAppPath(), 'package.json'))
+    const bridge = nativeRequire(join(app.getAppPath(), 'native', 'mas-bookmarks.node')) as { createBookmark(path: string): Buffer }
     selectedFiles = new SecurityScopedFiles(join(app.getPath('userData'), 'selected-files.json'),
       bookmark => { const stop = app.startAccessingSecurityScopedResource(bookmark); return () => stop() },
-      path => console.warn(`Select this file or folder again to restore access: ${path}`))
+      path => console.warn(`Select this file or folder again to restore access: ${path}`),
+      path => bridge.createBookmark(path).toString('base64'))
     await selectedFiles.restore()
+    setPythonFileAccess(() => selectedFiles!.workerBookmarks())
   }
   setRemoteGeneratorTransport((input, init) => net.fetch(input instanceof URL ? input.toString() : input, { ...init, credentials: 'omit' }))
   cloudGenerators = new CloudGeneratorService(join(app.getPath('userData'), 'cloud-connections.json'), safeStorage, remoteGeneratorFetch)

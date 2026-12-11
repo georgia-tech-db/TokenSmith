@@ -50,3 +50,35 @@ test('selected file access persists, restores independently, and releases replac
   await restored.restore(); assert.deepEqual(errors, ['/bad']); assert.equal(started.at(-1), 'four')
   restored.close(); assert.equal(stopped.at(-1), 'four')
 })
+
+test('workers receive fresh transferable bookmarks, never persistent app-scoped bookmarks', async t => {
+  const { pythonFileAccess, setPythonFileAccess } = requireTranspiledTs('src/main/python/file-access.ts')
+  assert.deepEqual(pythonFileAccess(), {})
+  const dir = await mkdtemp(join(tmpdir(), 'mas-transfer-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'selected.json'), released = []
+  const grants = new SecurityScopedFiles(file, token => () => released.push(token), () => {}, path => `transfer:${path}`)
+  setPythonFileAccess(() => grants.workerBookmarks())
+  await grants.remember(['/first'], ['persistent-one'])
+  assert.deepEqual(pythonFileAccess(), { fileAccessBookmarks: ['transfer:/first'] })
+  await grants.remember(['/second'], ['persistent-two'])
+  assert.deepEqual(pythonFileAccess().fileAccessBookmarks, ['transfer:/first', 'transfer:/second'])
+  grants.close()
+  const restored = new SecurityScopedFiles(file, () => () => {}, () => {}, path => `new-session:${path}`)
+  await restored.restore()
+  assert.deepEqual(restored.workerBookmarks(), ['new-session:/first', 'new-session:/second'])
+  restored.close()
+  assert.deepEqual(pythonFileAccess().fileAccessBookmarks, [])
+})
+
+test('failed bookmark sharing releases the new grant and permits a later selection', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mas-transfer-error-')); t.after(() => rm(dir, { recursive: true, force: true }))
+  const stopped = []
+  const grants = new SecurityScopedFiles(join(dir, 'selected.json'), token => () => stopped.push(token), () => {},
+    path => { if (path === '/bad') throw Error('Select again'); return path })
+  await assert.rejects(grants.remember(['/bad'], ['bad-token']), /Select again/)
+  assert.deepEqual(stopped, ['bad-token'])
+  assert.deepEqual(grants.workerBookmarks(), [])
+  await grants.remember(['/good'], ['good-token'])
+  assert.deepEqual(grants.workerBookmarks(), ['/good'])
+  grants.close()
+})

@@ -2112,6 +2112,10 @@ def send_progress(request_id: Optional[str], progress: Dict[str, Any]) -> None:
 
 
 def main() -> None:
+    try:
+        from .tokensmith_file_access import file_access
+    except ImportError:
+        from tokensmith_file_access import file_access
     for raw_line in sys.stdin:
         if not raw_line.strip():
             continue
@@ -2125,6 +2129,7 @@ def main() -> None:
             payload = request.get("payload") or {}
             if isinstance(payload, dict):
                 payload["_requestId"] = request_id
+            file_access.update(request.get("fileAccessBookmarks"))
             result = COMMANDS[command](payload)
             log_event("worker_command_success", command=command, id=request_id)
             send({"id": request_id, "ok": True, "result": result})

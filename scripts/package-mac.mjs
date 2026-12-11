@@ -230,6 +230,10 @@ async function prepareAppPayload(resourcesPath) {
     verbatimSymlinks: true,
     filter: (source) => !source.includes('__pycache__') && !source.endsWith('.pyc')
   })
+  if (distribution.mas) {
+    const { buildMasBookmarks } = await import('./build-mas-bookmarks.mjs')
+    buildMasBookmarks(join(appPayloadPath, 'native', 'mas-bookmarks.node'))
+  }
   requirePythonRuntime(appRuntimePath)
   const packagedRuntimePath = join(appPayloadPath, 'app_runtime')
   await run('/usr/bin/ditto', [appRuntimePath, packagedRuntimePath])

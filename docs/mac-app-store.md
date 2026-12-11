@@ -42,16 +42,18 @@ Signed MAS builds fail if credentials are missing; `TOKENSMITH_SKIP_CODESIGN` ca
 
 ## File access and validation still needed
 
-Open/save dialogs request security-scoped bookmarks in MAS. Grants are restored before libraries initialize and released at shutdown. Re-select a file or folder if its grant expires. Existing DMG libraries are not automatically migrated into the sandbox container.
+Open/save dialogs request security-scoped bookmarks in MAS. A small Node-API bridge in the Electron main process creates fresh implicit-scope bookmarks from the active grants, using Apple’s documented interprocess URL-bookmark protocol. Every Python request carries the current snapshot, including requests sent to already-running workers and isolated indexing workers. Python resolves and acquires those grants before handling the command and releases replaced grants or grants held at normal shutdown. Persistent app-scoped bookmarks never leave Electron; transferable bookmarks are not saved or logged. The bridge is compiled only for MAS packaging using Xcode Command Line Tools and the installed Node headers (`NODE_INCLUDE_DIR` can override their location). Grants are restored before libraries initialize and released at shutdown. Re-select a file or folder if its grant expires. Existing DMG libraries are not automatically migrated into the sandbox container.
 
 Before submission, validate the development-signed build on physical Macs:
 
 - Cloud-only first run: connect chat and embedding models, prepare documents including chapter topics, search, chat and practice with Ollama absent.
 - Optional Ollama: connect an existing model; disconnect without deleting it; handle an unavailable server.
-- Python and native extensions under the actual sandbox: OCR, indexing, search and process shutdown. In particular, verify access by both persistent and newly spawned Python workers to files selected after startup; unsigned import checks do not prove grant inheritance.
+- Python and native extensions under the actual sandbox: OCR, indexing, search and process shutdown. In particular, verify access by both persistent and newly spawned Python workers to files selected after startup; unsigned import checks and mocked grant tests do not prove signed sandbox behavior.
 - Selected folders after relaunch, external libraries, import/export, source previews, and revoked/moved files. Validate macOS secure storage inside the sandbox.
 - App Store Connect validation, helper identifiers, provisioning entitlements, privacy disclosures, dependency licenses, and GT's ownership/export review.
 
 The project has no Apple signing identity configured on the preparation machine. Signed execution, TestFlight, final App Store validation, and submission remain dependent on GT onboarding. Developer ID signing/notarization for the DMG is a separate follow-up.
 
 References: [Electron MAS guide](https://www.electronjs.org/docs/latest/tutorial/mac-app-store-submission-guide), [Electron file dialogs](https://www.electronjs.org/docs/latest/api/dialog), [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/).
+
+File-access protocol: [Apple: Share file access between processes](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox).

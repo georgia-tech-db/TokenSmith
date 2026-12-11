@@ -5,7 +5,7 @@ import { join } from 'node:path'
 const app = join(process.cwd(), 'release', 'mas-unsigned', 'TokenSmith.app')
 const resources = join(app, 'Contents', 'Resources', 'app')
 const binaryArch = process.arch === 'x64' ? 'x86_64' : 'arm64'
-for (const binary of [join(app, 'Contents', 'MacOS', 'TokenSmith'), join(resources, 'app_runtime', 'python', 'bin', 'python')]) {
+for (const binary of [join(app, 'Contents', 'MacOS', 'TokenSmith'), join(resources, 'app_runtime', 'python', 'bin', 'python'), join(resources, 'native', 'mas-bookmarks.node')]) {
   execFileSync('/usr/bin/lipo', [binary, '-verify_arch', binaryArch])
 }
 assert.equal(existsSync(join(app, 'Contents', 'Frameworks', 'Squirrel.framework')), false, 'Must use MAS Electron, not the direct-download runtime')

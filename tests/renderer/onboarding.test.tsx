@@ -1,5 +1,5 @@
 import React from 'react'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../../src/renderer/src/App'
@@ -8,6 +8,7 @@ import type { TokenSmithBridge } from '../../src/shared/bridge'
 // Canvas rendering is verified in the native reader; jsdom exercises import and chat.
 vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn() }))
 
+describe.each(['direct', 'mas'] as const)('%s onboarding', distribution => {
 function fixture(extension = 'md') {
   let state: any = { models: [
     { id: 'cloud-chat', name: 'Cloud chat', engine: 'remote', role: 'generator', status: 'ready', remoteModelName: 'study-chat', providerId: 'custom', baseUrl: 'https://fixture.example/v1', connectionId: 'fixture', cloudCredentialStatus: 'connected', addedAt: '' },
@@ -20,6 +21,7 @@ function fixture(extension = 'md') {
     path: `/source/notes.${extension}`, title: 'Notes', documentTitle: 'Notes', excerpt: 'B+ trees use linked leaves for range scans.', context: 'B+ trees use linked leaves for range scans.',
     locator: extension === 'pdf' ? 'Page 1' : 'Lines 1–3', ...(extension === 'pdf' ? { pageStart: 1 } : { lineFrom: 1, lineTo: 3 }) })
   const bridge = {
+    distribution,
     getAppVersion: async () => 'test', loadAppState: async () => state,
     saveAppState: vi.fn(async next => { state = next; return next }),
     listEngines: async () => [], listCollections: async () => collections,
@@ -226,4 +228,6 @@ for (const [failure, code] of [
   expect(retry).toMatchObject({ prompt: first.prompt, retrievedSources: first.retrievedSources, model: { id: 'alternate' } })
   expect(f.bridge.indexMaterial).toHaveBeenCalledOnce()
   expect(f.state().conversations.find((c: { messages: unknown[] }) => c.messages.length)?.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant'])
+})
+
 })
