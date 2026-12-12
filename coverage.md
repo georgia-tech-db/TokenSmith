@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 15211/19801 | 76.8% |
-| Renderer only (included above) | 6520/9909 | 65.8% |
-| TypeScript unit + renderer suites alone | 12958/19801 | 65.4% |
+| Frontend / Electron (TypeScript / TSX) | 15326/19923 | 76.9% |
+| Renderer only (included above) | 6604/10000 | 66.0% |
+| TypeScript unit + renderer suites alone | 13070/19923 | 65.6% |
 | Backend (Python) | 2902/3229 | 89.9% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -46,7 +46,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/remote-chat-service.ts` | 315/365 | 86.3% |
 | `src/main/engine/remote-generator-network.ts` | 7/7 | 100.0% |
 | `src/main/engine/remote-model-secrets.ts` | 67/67 | 100.0% |
-| `src/main/engine/study-chat-format.ts` | 885/906 | 97.7% |
+| `src/main/engine/study-chat-format.ts` | 916/937 | 97.8% |
 | `src/main/engine/study-engine-core.ts` | 86/93 | 92.5% |
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 523/754 | 69.4% |
@@ -64,8 +64,8 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/system/detectors/windows-gpu-detector.ts` | 17/37 | 45.9% |
 | `src/preload/index.ts` | 0/181 | 0.0% |
 | `src/renderer/src/answer-source-preview.ts` | 53/53 | 100.0% |
-| `src/renderer/src/AnswerExplanation.tsx` | 46/60 | 76.7% |
-| `src/renderer/src/App.tsx` | 2740/5567 | 49.2% |
+| `src/renderer/src/AnswerExplanation.tsx` | 49/63 | 77.8% |
+| `src/renderer/src/App.tsx` | 2746/5580 | 49.2% |
 | `src/renderer/src/chat-interactions.ts` | 93/93 | 100.0% |
 | `src/renderer/src/ChatDepthPicker.tsx` | 8/49 | 16.3% |
 | `src/renderer/src/ChatModelPicker.tsx` | 58/66 | 87.9% |
@@ -93,7 +93,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/MasteryMeter.tsx` | 21/21 | 100.0% |
 | `src/renderer/src/MessageAvatar.tsx` | 7/7 | 100.0% |
 | `src/renderer/src/MessageComposer.tsx` | 22/25 | 88.0% |
-| `src/renderer/src/MessageText.tsx` | 47/50 | 94.0% |
+| `src/renderer/src/MessageText.tsx` | 72/75 | 96.0% |
 | `src/renderer/src/practice-client.ts` | 119/119 | 100.0% |
 | `src/renderer/src/PracticeChatSuggestions.tsx` | 4/51 | 7.8% |
 | `src/renderer/src/PracticeComposer.tsx` | 48/48 | 100.0% |
@@ -107,10 +107,11 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/QueryPlanPanel.tsx` | 195/229 | 85.2% |
 | `src/renderer/src/QuestionEditor.tsx` | 4/53 | 7.5% |
 | `src/renderer/src/RecoveryNotice.tsx` | 34/34 | 100.0% |
+| `src/renderer/src/rehype-source-citations.ts` | 45/45 | 100.0% |
 | `src/renderer/src/remark-model-math.ts` | 128/128 | 100.0% |
 | `src/renderer/src/save-practice-file.ts` | 1/14 | 7.1% |
 | `src/renderer/src/SelectedPassagePreview.tsx` | 2/15 | 13.3% |
-| `src/renderer/src/source-display.ts` | 13/13 | 100.0% |
+| `src/renderer/src/source-display.ts` | 18/18 | 100.0% |
 | `src/renderer/src/source-navigation.ts` | 30/30 | 100.0% |
 | `src/renderer/src/SourceNavigation.tsx` | 22/23 | 95.7% |
 | `src/renderer/src/SourcePane.tsx` | 29/29 | 100.0% |
@@ -172,6 +173,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: add08d80f611af9ef5318a0c5670b6682bddcac6
+Measured commit: 6c262df41088cf2e1b4f1fc2d7f97eee56af2fde
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49019357221)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49027833273)
