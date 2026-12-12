@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 15326/19923 | 76.9% |
-| Renderer only (included above) | 6604/10000 | 66.0% |
-| TypeScript unit + renderer suites alone | 13070/19923 | 65.6% |
+| Frontend / Electron (TypeScript / TSX) | 16122/20809 | 77.5% |
+| Renderer only (included above) | 6861/10264 | 66.8% |
+| TypeScript unit + renderer suites alone | 13854/20809 | 66.6% |
 | Backend (Python) | 2902/3229 | 89.9% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -34,24 +34,25 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/collections/collection-registry.ts` | 227/231 | 98.3% |
 | `src/main/collections/collection-routing.ts` | 39/39 | 100.0% |
 | `src/main/distribution.ts` | 10/10 | 100.0% |
+| `src/main/engine/answer-review.ts` | 441/451 | 97.8% |
 | `src/main/engine/cloud-generator-service.ts` | 263/263 | 100.0% |
 | `src/main/engine/embedding-device.ts` | 41/41 | 100.0% |
-| `src/main/engine/engine-service.ts` | 130/187 | 69.5% |
+| `src/main/engine/engine-service.ts` | 132/196 | 67.3% |
 | `src/main/engine/model-context-metadata.ts` | 108/108 | 100.0% |
 | `src/main/engine/model-loading.ts` | 70/70 | 100.0% |
 | `src/main/engine/ollama-library-search.ts` | 211/223 | 94.6% |
-| `src/main/engine/ollama-service.ts` | 913/1332 | 68.5% |
+| `src/main/engine/ollama-service.ts` | 970/1448 | 67.0% |
 | `src/main/engine/question-rewrite.ts` | 75/75 | 100.0% |
 | `src/main/engine/remote-chat-parameters.ts` | 9/9 | 100.0% |
-| `src/main/engine/remote-chat-service.ts` | 315/365 | 86.3% |
+| `src/main/engine/remote-chat-service.ts` | 335/385 | 87.0% |
 | `src/main/engine/remote-generator-network.ts` | 7/7 | 100.0% |
 | `src/main/engine/remote-model-secrets.ts` | 67/67 | 100.0% |
-| `src/main/engine/study-chat-format.ts` | 916/937 | 97.8% |
+| `src/main/engine/study-chat-format.ts` | 920/941 | 97.8% |
 | `src/main/engine/study-engine-core.ts` | 86/93 | 92.5% |
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
-| `src/main/index.ts` | 523/754 | 69.4% |
+| `src/main/index.ts` | 526/764 | 68.8% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 777/910 | 85.4% |
+| `src/main/python/python-engine-service.ts` | 781/910 | 85.8% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -62,11 +63,12 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/system/detectors/nvidia-gpu.ts` | 44/46 | 95.7% |
 | `src/main/system/detectors/portable-detector.ts` | 47/50 | 94.0% |
 | `src/main/system/detectors/windows-gpu-detector.ts` | 17/37 | 45.9% |
-| `src/preload/index.ts` | 0/181 | 0.0% |
+| `src/preload/index.ts` | 0/185 | 0.0% |
 | `src/renderer/src/answer-source-preview.ts` | 53/53 | 100.0% |
-| `src/renderer/src/AnswerExplanation.tsx` | 49/63 | 77.8% |
-| `src/renderer/src/App.tsx` | 2746/5580 | 49.2% |
-| `src/renderer/src/chat-interactions.ts` | 93/93 | 100.0% |
+| `src/renderer/src/AnswerExplanation.tsx` | 74/88 | 84.1% |
+| `src/renderer/src/AnswerReview.tsx` | 101/112 | 90.2% |
+| `src/renderer/src/App.tsx` | 2812/5642 | 49.8% |
+| `src/renderer/src/chat-interactions.ts` | 158/158 | 100.0% |
 | `src/renderer/src/ChatDepthPicker.tsx` | 8/49 | 16.3% |
 | `src/renderer/src/ChatModelPicker.tsx` | 58/66 | 87.9% |
 | `src/renderer/src/CloudGeneratorDialog.tsx` | 261/265 | 98.5% |
@@ -140,7 +142,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/shared/generation-progress.ts` | 93/95 | 97.9% |
 | `src/shared/latency-trace.ts` | 360/362 | 99.4% |
 | `src/shared/library-name.ts` | 9/9 | 100.0% |
-| `src/shared/model-catalog.ts` | 34/34 | 100.0% |
+| `src/shared/model-catalog.ts` | 42/42 | 100.0% |
 | `src/shared/model-context.ts` | 66/66 | 100.0% |
 | `src/shared/model-defaults.ts` | 100/100 | 100.0% |
 | `src/shared/model-loading.ts` | 0/0 | — |
@@ -173,6 +175,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 6c262df41088cf2e1b4f1fc2d7f97eee56af2fde
+Measured commit: 04d908e43c157a5f9966e5054a3a408f66ac832b
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49027833273)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49032049560)
