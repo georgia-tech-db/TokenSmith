@@ -79,8 +79,7 @@ export function simplerExplanationRequest(
   return {
     ...context, selectedPassage: question.selectedPassage, ...saved, messages: messages.slice(0, answerIndex),
     answerToSimplify: answer.text,
-    retrievedSources: answer.sources?.map(source =>
-      source.citationId === undefined ? source : { ...source, citationId: undefined }),
+    retrievedSources: answer.sources,
     modelSettings: context.modelSettings,
     applicationSettings: simplerExplanationSettings(context.settings.application)
   }

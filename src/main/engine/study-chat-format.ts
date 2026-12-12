@@ -311,20 +311,35 @@ export function packSourceContext(
   let usedSourceTokens = 0
   let truncatedSourceCount = 0
 
+  // A saved answer can put its most relevant passage first. Keep its citation
+  // numbers even when a different context budget drops one of the passages.
+  const reservedIds = new Set(sources.map(source => source.citationId)
+    .filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0))
+  const usedIds = new Set<number>()
+  let nextId = 1
+  function includeSource(source: ChatSource, citationId: number | undefined): void {
+    includedSources.push(source.citationId === citationId ? source : { ...source, citationId })
+    if (citationId !== undefined) usedIds.add(citationId)
+  }
+
   for (const source of sources) {
-    const citationId = options.includeCitationIds ? includedSources.length + 1 : undefined
+    let citationId: number | undefined
+    if (options.includeCitationIds) {
+      while (reservedIds.has(nextId) || usedIds.has(nextId)) nextId++
+      const saved = source.citationId
+      citationId = saved !== undefined && reservedIds.has(saved) && !usedIds.has(saved) ? saved : nextId
+    }
     const citation = citationId === undefined ? '' : `Citation: [S${citationId}]\n`
     const evidence = options.includeEvidenceIds ? `Evidence ID: ${practiceSourceKey(source)}\n` : ''
     const header = options.compactSources
       ? `${source.sectionHeader ? `Section: ${source.sectionHeader}\n` : ''}Text: `
       : sourcePrefix(source)
     const prefix = citation + evidence + header
-    const includedSource = citationId === source.citationId ? source : { ...source, citationId }
     const suffix = '\n### End source unit\n'
     if (!options.includeBudget) {
       const unbudgetedText = sourceText(source)
       blocks.push(`${prefix}${unbudgetedText.text}${suffix}`)
-      includedSources.push(includedSource)
+      includeSource(source, citationId)
       continue
     }
 
@@ -352,7 +367,7 @@ export function packSourceContext(
     }
 
     blocks.push(block)
-    includedSources.push(includedSource)
+    includeSource(source, citationId)
     usedSourceTokens += blockTokens
     if (clipped.truncated) {
       truncatedSourceCount += 1
@@ -405,11 +420,13 @@ export function sourceContextBudgetForRequest(request: EngineChatRequest | Engin
 
 const citationLabelPattern = '(?:source|excerpt|passage|context|citation|evidence|reference)'
 
-function firstReferencedSourceIndex(text: string, sourceCount: number): number | undefined {
+function firstReferencedSourceIndex(text: string, sources: ChatSource[]): number | undefined {
+  const numbered = sources.some(source => source.citationId !== undefined)
   const citationPattern = new RegExp(`\\b${citationLabelPattern}\\s+(\\d+)\\b`, 'gi')
   for (const match of text.matchAll(citationPattern)) {
-    const index = Number.parseInt(match[1], 10) - 1
-    if (index >= 0 && index < sourceCount) {
+    const id = Number(match[1])
+    const index = numbered ? sources.findIndex(source => source.citationId === id) : id - 1
+    if (index >= 0 && index < sources.length) {
       return index
     }
   }
@@ -458,7 +475,7 @@ function stripSourceNumberPhrases(text: string): string {
 
 export function answerWithOrderedSources(text: string, sources: ChatSource[]): { text: string; sources: ChatSource[] } {
   const referencedSourceIndex =
-    firstReferencedSourceIndex(text, sources.length) ?? firstQuotedContextSourceIndex(text, sources)
+    firstReferencedSourceIndex(text, sources) ?? firstQuotedContextSourceIndex(text, sources)
   const orderedSources =
     referencedSourceIndex === undefined || referencedSourceIndex < 0
       ? sources
