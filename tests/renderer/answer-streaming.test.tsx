@@ -31,17 +31,23 @@ it('replaces an Ollama preview with the final answer and clears the next preview
   const user = userEvent.setup()
   const input = await screen.findByRole('textbox', { name: 'Message' })
   const send = () => user.click(screen.getByRole('button', { name: 'Send message' }))
-  const reply: EngineChatResponse = { engineId: 'tokensmith', modelName: model.name, text: 'Final explanation.', sources: [] }
+  const reply: EngineChatResponse = {
+    engineId: 'tokensmith', modelName: model.name, text: 'Final explanation. [S2]',
+    sources: [{ citationId: 2, title: 'Notes', locator: 'Page 9', path: '/fixture/notes.pdf', excerpt: 'Logging enables recovery.' }]
+  }
 
   await user.type(input, 'How do transactions work?')
   await send()
   await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1))
   const [, publish, stream] = sendChatMessage.mock.calls[0]
-  act(() => stream?.('**Partial explanation.**'))
+  act(() => stream?.('**Partial explanation.** [S2]'))
   expect((await screen.findByText('Partial explanation.')).tagName).toBe('STRONG')
+  expect(screen.getByRole('article', { name: 'Streaming answer' }).textContent).not.toContain('[S2]')
+  expect(screen.queryByRole('button', { name: 'Open source: Notes, Page 9' })).toBeNull()
   await act(async () => { publish?.(reply, false); pending[0](reply) })
+  expect(await screen.findByRole('button', { name: 'Open source: Notes, Page 9' })).toBeTruthy()
   expect(screen.queryByText('Partial explanation.')).toBeNull()
-  expect(screen.getAllByText(reply.text)).toHaveLength(1)
+  expect(screen.getAllByText('Final explanation.')).toHaveLength(1)
 
   await user.type(input, 'What about rollbacks?')
   await send()
@@ -53,5 +59,5 @@ it('replaces an Ollama preview with the final answer and clears the next preview
   expect(cancelChatRequest).toHaveBeenCalledWith(request.requestId)
   await act(async () => { streamNext?.('Late chunk.'); pending[1]({ ...reply, text: 'Late answer.' }) })
   expect(screen.queryByText(/Second preview|Late chunk|Late answer/)).toBeNull()
-  expect(screen.getByText(reply.text)).toBeTruthy()
+  expect(screen.getByText('Final explanation.')).toBeTruthy()
 })

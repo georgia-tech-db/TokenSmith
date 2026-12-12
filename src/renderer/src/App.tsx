@@ -4065,7 +4065,10 @@ function ChatScreen({
             {isPending && answerPreview.trim() && (
               <article className="message-row" aria-label="Streaming answer" aria-busy="true">
                 <MessageAvatar role="assistant" />
-                <div><h3>TokenSmith</h3><MessageText text={answerPreview} /></div>
+                <div>
+                  <h3>TokenSmith</h3>
+                  <MessageText text={answerPreview} citationSources={[]} />
+                </div>
               </article>
             )}
             {activeConversation.practiceReference && activeConversation.messages.filter(message => message.role === 'user').length === 1 &&
