@@ -1,43 +1,60 @@
+import { appError, classifyFailure, errorMessage, saveFailure, type AppFailure } from '@shared/app-errors'
+import { RecoveryNotice } from './RecoveryNotice'
+import { SourceRecovery } from './SourceRecovery'
+import { normalizeIndexingProgress } from '@shared/preparation-progress'
+import { useDocumentFolderPreparation } from './DocumentFolderPreparation'
+import { flushSync } from 'react-dom'
+import type { Collection } from '@shared/collections'
+import { materialCollectionId } from '@shared/collections'
+import { CollectionLibrary } from './CollectionLibrary'
 import { PracticeScreen } from './PracticeScreen'
-import { StudyHeader } from './StudyHeader'
+import { StudyHeader, type StudyPanels } from './StudyHeader'
+import { StudySidebar } from './StudySidebar'
 import { StudyMaterialsPane } from './StudyMaterialsPane'
+import { SourceTray, maxSourceTrayCards } from './SourceTray'
+import { canOpenSource, cleanMaterialTitle, isMarkdownSource, isPdfSource } from './source-display'
 import { useStudyDocuments, type StudyCatalog } from './hooks/useStudyDocuments'
-import { currentStudyScope, initializeStudyScopes, studyScopeKey, sourcesInScope, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
-import { emptyPracticeState, normalizePracticeState, practiceDiscussionPassage, type PracticeReference, type PracticeState, type StudyMode } from '@shared/practice'
+import { changeStudyScope, initializeStudyScopes, selectInitialLibraryDocuments, studyScopeKey, sourcesInScope, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
+import { PracticeChatSuggestions } from './PracticeChatSuggestions'
+import { emptyPracticeState, normalizePracticeState, practiceDiscussionPassage, practiceChatConversation, type PracticeTopic, type PracticeSession, type PracticeQuestion, type PracticeState } from '@shared/practice'
 import { SourceNavigation, type SourceNavigationProps } from './SourceNavigation'
-import { sourceEntryKey, sourceNavigationList } from './source-navigation'
+import { sourceEntryKey } from './source-navigation'
 import { useSourceReader, type SourceReaderState } from './hooks/useSourceReader'
-import { createAnswerSourcePreview, type AnswerSourceDocument } from './answer-source-preview'
+import { questionForSourceAnswer, type AnswerSourceDocument } from './answer-source-preview'
+import { useSourcePane } from './hooks/useSourcePane'
+import { SourcePane } from './SourcePane'
 import { GenerationStatus } from './GenerationStatus'
 import { useGenerationProgress, type GenerationProgressApi } from './hooks/useGenerationProgress'
 import type { GenerationKind } from '@shared/generation-estimate'
-import { LibraryWorkspace } from './LibraryWorkspace'
-import { defaultPreparation, type IndexMaterialOptions } from '../../shared/preparation'
+import { preparationNeedsModel, preparationGenerator, preparationSearchModel, defaultPreparation, type IndexMaterialOptions } from '../../shared/preparation'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import { MessageText } from './MessageText'
+import { MessageAvatar } from './MessageAvatar'
+import { MessageComposer } from './MessageComposer'
 import { MarkdownSourceViewer } from './MarkdownSourceViewer'
 import { ConversationViewport } from './ConversationViewport'
 import { QuestionEditor } from './QuestionEditor'
 import { normalizeEmbeddingGpuEnabled } from '@shared/embedding-settings'
 import { advancedMathModelName, advancedMathModelInstalled, reconcileAdvancedMathEnabled, normalizeAdvancedMathEnabled } from '@shared/advanced-math'
-import { canExplainSimpler, canRetryWithReasoning, reasoningRetryRequest, replaceQuestion, simplerExplanationRequest, type ChatDraft } from './chat-interactions'
+import { answerReviewRequest, canExplainSimpler, canRetryWithReasoning, canVerifyAnswer, displayedAnswerView, isLocalMathGenerator, reasoningRetryRequest, replaceQuestion, reviewModelFor, simplerExplanationRequest, type ChatDraft } from './chat-interactions'
 import { SelectedPassagePreview } from './SelectedPassagePreview'
 import './chat-interactions.css'
 import { ThemePicker } from './ThemePicker'
 import { ChatModelPicker } from './ChatModelPicker'
 import { ChatDepthPicker } from './ChatDepthPicker'
-import { AnswerExplanation } from './AnswerExplanation'
+import { AnswerExplanation, type AnswerVerifyControls } from './AnswerExplanation'
 import { answerForDisplay, lastChatExchange } from '../../shared/study-chat-pipeline'
 import { CloudGeneratorDialog } from './CloudGeneratorDialog'
-import { isCloudGenerator, mergeCloudGenerator } from '@shared/cloud-generators'
 import { answerModel, isAnswerModel, migrateConversationModels, selectStudyModel, studyModelTarget, type ModelSelectionTarget } from '@shared/chat-model-selection'
+import { attachCloudProviderConnection, disconnectCloudConnectionModels, isCloudGenerator, mergeCloudConnectionModel } from '@shared/cloud-generators'
 import './cloud-generators.css'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url'
 import type { PDFDocumentProxy, TextItem } from 'pdfjs-dist/types/src/display/api'
 import type {
   ApplicationSettings,
+  AnswerReview,
   AnswerView,
   AppStateSnapshot,
   ChatMessage,
@@ -62,7 +79,6 @@ import type {
   EngineChatResponse,
   MarkdownSourceDocument,
   PdfSourceDocument,
-  PdfSourceThumbnail,
   TokenSmithLogFile
 } from '@shared/engine'
 import {
@@ -89,11 +105,6 @@ import { recommendModel, type ModelRecommendation } from '@shared/model-recommen
 import { defaultDeviceTierPolicy } from '@shared/device-tier-policy'
 import { fontSizeOptions, normalizeFontSize } from '@shared/typography'
 import {
-  remoteProviderCatalog,
-  type RemoteProviderCatalogItem,
-  type RemoteProviderId
-} from '@shared/model-providers'
-import {
   defaultFollowUpSuggestionCount,
   defaultStarterQuestionPrompt,
   defaultSuggestedFollowUpPrompt,
@@ -108,13 +119,12 @@ import { modelAwareRetrievalLimit } from '@shared/retrieval-budget'
 import { contextMetadataIdentity, fallbackContextLength, mergeModelContextMetadata, migratedContextMode, normalizeTokenLimit,
   reportedContextLimit, usesAutomaticContext } from '@shared/model-context'
 import { prepareRewrittenStudyChat } from '@shared/study-chat-pipeline'
-import tokensmithAssistantMark from './assets/tokensmith-assistant-mark.png'
+import { combineLatencyTrace, type LatencySpan } from '@shared/latency-trace'
 import tokensmithRailWordmark from './assets/tokensmith-rail-wordmark.png'
 import {
   BookOpen,
   Check,
   ChevronDown,
-  CircleUserRound,
   Copy,
   Database,
   Download as DownloadIcon,
@@ -127,17 +137,12 @@ import {
   Plus,
   RefreshCw,
   Search,
-  SendHorizonal,
   Settings,
   Sparkles,
+  GraduationCap,
   Trash2,
   X
 } from 'lucide-react'
-import providerCustomLogo from './assets/provider-custom.svg'
-import providerGeminiLogo from './assets/provider-gemini.svg'
-import providerGroqLogo from './assets/provider-groq.svg'
-import providerMistralLogo from './assets/provider-mistral.svg'
-import providerOpenAiLogo from './assets/provider-openai.svg'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -148,7 +153,6 @@ interface NavItem {
 }
 
 type PdfViewerState = PdfSourceDocument & { searchTerm?: string }
-type SourceThumbnailState = Record<string, PdfSourceThumbnail>
 type PdfRenderedTextItem = {
   index: number
   text: string
@@ -178,13 +182,13 @@ type ParsedLogEntry = {
 
 const navItems: NavItem[] = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'library', label: 'Library', icon: Library },
+  { id: 'practice', label: 'Practice', icon: GraduationCap },
+  { id: 'library', label: 'Libraries', icon: Library },
   { id: 'models', label: 'Models', icon: Database },
   { id: 'settings', label: 'Settings', icon: Settings }
 ]
 
 const stateStorageKey = 'tokensmith-app-state-v1'
-const maxSourceTrayCards = 5
 const defaultCollectionChunkSize = 1000
 const pdfViewerRenderScale = 1.45
 // React Strict Mode immediately runs an effect setup/cleanup cycle in development.
@@ -192,14 +196,6 @@ const pdfViewerRenderScale = 1.45
 const starterQuestionDebounceMs = 150
 
 const defaultMaterials: CourseMaterial[] = []
-
-const remoteProviderLogoSources: Record<RemoteProviderId, string> = {
-  groq: providerGroqLogo,
-  openai: providerOpenAiLogo,
-  gemini: providerGeminiLogo,
-  mistral: providerMistralLogo,
-  custom: providerCustomLogo
-}
 
 const defaultModelRuntimeSettings: ModelRuntimeSettings = {
   systemMessage: '',
@@ -226,6 +222,8 @@ const defaultApplicationSettings: ApplicationSettings = {
   explanationDepth: 'standard',
   followUpSuggestionCount: defaultFollowUpSuggestionCount,
   showSources: true,
+  readWhileWaiting: true,
+  practiceAutoAdvance: true,
   embeddingGpuEnabled: true,
   advancedMathEnabled: false
 }
@@ -402,47 +400,12 @@ function normalizeCollectionPath(path: string) {
   return path.trim().replace(/^file:\/\//, '')
 }
 
-function materialIdentityKey(material: Pick<CourseMaterial, 'detail' | 'embeddingModel' | 'embeddingModelId' | 'path' | 'title'>) {
+function materialIdentityKey(material: Pick<CourseMaterial, 'detail' | 'embeddingModel' | 'embeddingModelId' | 'path' | 'title' | 'collectionId'>) {
   const locationKey = material.path ?? `${material.title}:${material.detail}`
   const embeddingKey = material.embeddingModelId ?? material.embeddingModel ?? ''
-  return `${locationKey}::${embeddingKey}`
+  return `${material.collectionId ?? ''}::${locationKey}::${embeddingKey}`
 }
 
-function normalizeIndexingProgress(material: CourseMaterial): MaterialIndexProgress | undefined {
-  if (material.status !== 'indexing' && material.status !== 'paused') {
-    return material.indexing
-  }
-
-  const progress = material.indexing as (Partial<MaterialIndexProgress> & { phase?: string }) | undefined
-  const rawPhase = progress?.phase as string | undefined
-  const materialId = progress?.materialId ?? material.id
-  const migratedPhase: MaterialIndexProgress['phase'] =
-    rawPhase === 'chunking' ||
-    rawPhase === 'embedding' ||
-    rawPhase === 'saving' ||
-    rawPhase === 'complete' ||
-    rawPhase === 'error'
-      ? rawPhase
-      : 'parsing'
-  const rawMessage = progress?.message
-  const migratedMessage =
-    rawPhase === 'queued'
-      ? 'Parsing'
-      : rawPhase === 'extracting'
-        ? rawMessage?.replace(/^Reading/, 'Parsing') || 'Parsing'
-        : rawMessage || 'Parsing'
-
-  return {
-    materialId,
-    phase: migratedPhase,
-    percent: Math.max(rawPhase === 'queued' ? 1 : 0, Math.min(100, Math.round(progress?.percent ?? 1))),
-    processedFiles: progress?.processedFiles ?? 0,
-    totalFiles: progress?.totalFiles ?? material.fileCount ?? 0,
-    processedEmbeddings: progress?.processedEmbeddings ?? 0,
-    totalEmbeddings: progress?.totalEmbeddings ?? 0,
-    message: migratedMessage
-  }
-}
 
 function titleCaseModelToken(token: string) {
   const upperToken = token.toUpperCase()
@@ -517,9 +480,7 @@ function modelCanEmbed(model: LocalModel) {
   return model.status !== 'needsRuntime' && model.status !== 'missing' && (role === 'embedder' || role === 'both')
 }
 
-function firstEmbeddingModel(models: LocalModel[]) {
-  return models.find(modelCanEmbed)
-}
+const isMacAppStore = () => window.tokensmith?.distribution === 'mas'
 
 function ollamaChatModelId(modelName: string) {
   return `ollama:${modelName.trim().toLowerCase() || recommendedOllamaChatModel}`
@@ -603,7 +564,7 @@ function createOllamaEmbedderModel(
       'Local embedding model served by Ollama',
       'Prepares PDFs for search',
       'Embeds questions before source retrieval',
-      'Collections record the embedder used during indexing'
+      'Documents record the search model used during preparation'
     ],
     download,
     addedAt: new Date().toISOString()
@@ -680,6 +641,7 @@ function normalizeMaterials(materials: CourseMaterial[] | undefined): CourseMate
   return materials.map((material, index) => {
     const normalizedMaterial: CourseMaterial = {
       id: material.id ?? createId('material'),
+      collectionId: material.collectionId, collectionTitle: material.collectionTitle, collectionRevision: material.collectionRevision,
       title: material.title,
       detail: material.status === 'indexing' ? 'Parsing' : material.detail,
       status: material.status,
@@ -754,7 +716,7 @@ function normalizeModels(models: LocalModel[] | undefined): LocalModel[] {
       }
 
       {
-        const hasApiKey = Boolean(model.apiKey?.trim() || (isCloudGenerator(model as LocalModel) && model.cloudCredentialStatus === 'connected'))
+        const hasApiKey = Boolean(model.apiKey?.trim() || model.cloudCredentialStatus === 'connected')
         const role: LocalModelRole = model.role === 'embedder' || model.role === 'both' ? model.role : 'generator'
         return {
           id: model.id ?? createId('model'),
@@ -832,6 +794,8 @@ function normalizeApplicationSettings(settings?: Partial<ApplicationSettings>): 
     explanationDepth: normalizeChoice(settings?.explanationDepth, ['simple', 'standard', 'detailed'] as const, defaultApplicationSettings.explanationDepth),
     followUpSuggestionCount: normalizeFollowUpSuggestionCount(settings?.followUpSuggestionCount, suggestionMode),
     showSources: settings?.showSources ?? defaultApplicationSettings.showSources,
+    practiceAutoAdvance: settings?.practiceAutoAdvance ?? defaultApplicationSettings.practiceAutoAdvance,
+    readWhileWaiting: settings?.readWhileWaiting ?? defaultApplicationSettings.readWhileWaiting,
     embeddingGpuEnabled: normalizeEmbeddingGpuEnabled(settings?.embeddingGpuEnabled),
     advancedMathEnabled: normalizeAdvancedMathEnabled(settings?.advancedMathEnabled)
   }
@@ -952,12 +916,13 @@ function mergeSavedState(savedState: AppStateSnapshot | null, appVersion = 'dev'
     settings.application.defaultModelId = legacyModelId
   }
   const practice = normalizePracticeState(saved.practice)
+  practice.mode = saved.activeScreen === 'practice' ? 'practice' : 'chat'
   if (practice.mode === 'practice' && practice.draftModelId === undefined) {
     practice.draftModelId = settings.application.defaultModelId
   }
   const conversations = Array.isArray(savedState.conversations)
-    ? savedState.conversations.map(({ id, modelId, title, period, messages, practiceReference, documentScope }) => ({
-        id, modelId, title, period, practiceReference, documentScope,
+    ? savedState.conversations.map(({ id, modelId, title, period, messages, practiceReference, practiceSuggestions, documentScope }) => ({
+        id, modelId, title, period, practiceReference, practiceSuggestions, documentScope,
         messages: messages.filter(message => !('quiz' in message) && !('kind' in message && String(message.kind).startsWith('quiz')))
       }))
     : structuredClone(starterConversations)
@@ -968,21 +933,18 @@ function mergeSavedState(savedState: AppStateSnapshot | null, appVersion = 'dev'
       ? { ...material, status: 'paused' as const, detail: 'Preparation paused. Resume to continue from saved progress.' }
       : material)
   const selectedEmbeddingModelId = (savedState as Partial<AppStateSnapshot>).selectedEmbeddingModelId
-  const selectedEmbeddingModelExists =
-    typeof selectedEmbeddingModelId === 'string' &&
-    models.some((model) => model.id === selectedEmbeddingModelId && modelCanEmbed(model))
 
   return {
     ...createDefaultAppState(appVersion),
     ...saved,
     appVersion,
-    activeScreen: 'chat',
+    activeScreen: saved.activeScreen === 'practice' ? 'practice' : 'chat',
     activeConversationId: freshChatState.activeConversationId,
     conversations: freshChatState.conversations,
     practice,
     materials,
     models,
-    selectedEmbeddingModelId: selectedEmbeddingModelExists ? selectedEmbeddingModelId : firstEmbeddingModel(models)?.id ?? '',
+    selectedEmbeddingModelId: typeof selectedEmbeddingModelId === 'string' ? selectedEmbeddingModelId : '',
     settings,
     version: 1
   }
@@ -1088,7 +1050,7 @@ function getConversationTitle(prompt: string) {
 }
 
 function readableErrorMessage(error: unknown, fallback: string) {
-  const message = error instanceof Error ? error.message : fallback
+  const message = error instanceof Error ? errorMessage(error) : fallback
   return message.replace(/^Error invoking remote method '[^']+': Error:\s*/i, '').trim() || fallback
 }
 
@@ -1098,13 +1060,6 @@ function readableOllamaError(error: unknown, fallback = 'Could not reach Ollama.
     return 'Ollama is not running yet.'
   }
   return message
-}
-
-function cleanMaterialTitle(title?: string) {
-  return (title ?? '')
-    .replace(/\.(pdf|md|markdown|txt)$/i, '')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 function compactModelToken(label?: string) {
@@ -1140,55 +1095,6 @@ function materialEmbedderLabel(material: CourseMaterial) {
   return `${collectionName}-${embedderName}`
 }
 
-function isPdfSource(source: ChatSource) {
-  return Boolean(source.path?.toLowerCase().endsWith('.pdf'))
-}
-
-function isMarkdownSource(source: ChatSource) {
-  const path = source.path?.toLowerCase() ?? ''
-  return path.endsWith('.md') || path.endsWith('.markdown') || path.endsWith('.txt')
-}
-
-function canOpenSource(source: ChatSource) {
-  return isPdfSource(source) || isMarkdownSource(source)
-}
-
-function sourceFileTypeLabel(source: ChatSource) {
-  if (isMarkdownSource(source)) {
-    return 'MD'
-  }
-
-  if (isPdfSource(source)) {
-    return 'PDF'
-  }
-
-  return 'TXT'
-}
-
-function sourceDisplayText(source: ChatSource) {
-  return isMarkdownSource(source) ? source.context || source.excerpt : source.excerpt
-}
-
-function sourcePageLabel(source: ChatSource) {
-  if (source.pageStart && source.pageEnd && source.pageEnd > source.pageStart) {
-    return `Pages ${source.pageStart}-${source.pageEnd}`
-  }
-
-  if (source.pageStart) {
-    return `Page ${source.pageStart}`
-  }
-
-  if (isMarkdownSource(source) && source.lineFrom && source.lineTo && source.lineTo > source.lineFrom) {
-    return `Lines ${source.lineFrom}-${source.lineTo}`
-  }
-
-  if (isMarkdownSource(source) && source.lineFrom) {
-    return `Line ${source.lineFrom}`
-  }
-
-  return source.locator
-}
-
 function compactChunkSizeLabel(chunkSize?: number) {
   if (!chunkSize) {
     return undefined
@@ -1222,19 +1128,9 @@ function SourceDocumentReader({ state, navigation, onClose }: {
   state: SourceReaderState; navigation?: SourceNavigationProps; onClose: () => void
 }) {
   const key = sourceEntryKey(state.sources[state.index])
-  const viewer = state.document.kind === 'pdf'
-    ? <PdfSourceViewer key={key} viewer={state.document.document} automatic={state.inline} navigation={navigation} onClose={onClose} />
-    : <MarkdownSourceViewer key={key} viewer={state.document.document} automatic={state.inline} navigation={navigation} onClose={onClose} />
-  return state.inline ? <div className="automatic-source-preview">{viewer}</div> : viewer
-}
-
-function sourceDocumentTitle(source: ChatSource) {
-  const rawTitle = source.documentTitle || source.title
-  return cleanMaterialTitle(rawTitle) || 'Source'
-}
-
-function sourceTrayKey(source: ChatSource, index: number) {
-  return `${source.sourceId ?? source.chunkId ?? source.chunkRowid ?? source.path ?? source.title}-${index}`
+  return state.document.kind === 'pdf'
+    ? <PdfSourceViewer key={key} viewer={state.document.document} navigation={navigation} onClose={onClose} />
+    : <MarkdownSourceViewer key={key} viewer={state.document.document} navigation={navigation} onClose={onClose} />
 }
 
 function modelStatusFromDownload(progress: ModelDownloadProgress): LocalModel['status'] {
@@ -1276,26 +1172,99 @@ function modelMatchesDownload(model: LocalModel, progress: ModelDownloadProgress
 export function App() {
   const generation = useGenerationProgress()
   const [appState, setAppState] = useState<AppStateSnapshot>(() => createDefaultAppState())
+  const folderPreparation = useDocumentFolderPreparation({ models: appState.models,
+    selectedModelId: appState.settings.application.defaultModelId, selectedEmbeddingModelId: appState.selectedEmbeddingModelId,
+    onModelConnected: connectLibraryModel, onConnectionsForgotten: forgotCloudConnections })
+  const [collectionList, setCollectionList] = useState<Collection[]>([])
+  const collectionChangeSequence = useRef(0)
   const practiceState = appState.practice ?? emptyPracticeState()
-  const practiceReader = useSourceReader(readSourceDocument)
-  useEffect(() => { practiceReader.close() }, [practiceState.mode, appState.activeScreen, practiceReader.close])
+  const [historyOpen, setHistoryOpen] = useState(() => window.innerWidth > 800)
+  const [materialsOpen, setMaterialsOpen] = useState(() => window.innerWidth > 1200)
+  const [collectionExpansion, setCollectionExpansion] = useState<Record<string, boolean>>({})
+  const studyPanels: StudyPanels = { historyOpen, onHistoryOpenChange: setHistoryOpen, materialsOpen, onMaterialsOpenChange: setMaterialsOpen,
+    collectionExpansion, onCollectionExpansionChange: (id, expanded) => setCollectionExpansion(current =>
+      (current[id] ?? true) === expanded ? current : { ...current, [id]: expanded }) }
+  const [isLogCardOpen, setIsLogCardOpen] = useState(false)
+  const [logFile, setLogFile] = useState<TokenSmithLogFile | null>(null)
+  const [logStatus, setLogStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [logError, setLogError] = useState<string | null>(null)
+  const logEntries = useMemo(() => parseTokenSmithLog(logFile?.text ?? ''), [logFile?.text])
+  async function refreshLogFile() {
+    if (!window.tokensmith?.getLogFile) {
+      setLogStatus('error')
+      setLogError('TokenSmith log is not available in this build.')
+      return
+    }
+    setLogStatus('loading')
+    setLogError(null)
+    try {
+      setLogFile(await window.tokensmith.getLogFile())
+      setLogStatus('idle')
+    } catch (error) {
+      setLogStatus('error')
+      setLogError(readableErrorMessage(error, 'Could not read the TokenSmith log.'))
+    }
+  }
+  function openLog() { setIsLogCardOpen(true); void refreshLogFile() }
   function updatePractice(update: (current: PracticeState) => PracticeState) {
     updateAppState(current => ({ ...current, practice: update(current.practice ?? emptyPracticeState()) }))
   }
-  function setStudyMode(mode: StudyMode) {
+  const latestState = useRef(appState)
+  latestState.current = appState
+  async function commitPractice(update: (current: PracticeState) => PracticeState) {
+    flushSync(() => updatePractice(update))
+    const snapshot = latestState.current
+    if (window.tokensmith) await window.tokensmith.saveAppState(snapshot)
+    else savePreviewState(snapshot)
+    return snapshot.practice ?? emptyPracticeState()
+  }
+  useEffect(() => {
+    const recordVisibleHelp = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+      if (appState.activeScreen !== 'chat') return
+      const chat = appState.conversations.find(c => c.id === appState.activeConversationId)
+      const reference = chat?.practiceReference
+      if (!reference) return
+      const help = chat.messages.filter(m => m.role === 'assistant' && m.text.trim() && m.id !== `${chat.id}:feedback`)
+      const saved = practiceState.sessions.find(s => s.id === reference.sessionId)
+      if (!saved || !help.some(m => !saved.observations?.some(e => e.id === `help:${m.id}`))) return
+      updatePractice(current => ({ ...current, sessions: current.sessions.map(s => s.id !== reference.sessionId ? s : {
+        ...s, observations: [...(s.observations ?? []), ...help.filter(m => !s.observations?.some(e => e.id === `help:${m.id}`)).map(m => ({
+          id: `help:${m.id}`, questionId: reference.questionId, kind: 'help_shown' as const,
+          at: new Date().toISOString(), content: m.text, referenceId: m.id }))] }) }))
+    }
+    recordVisibleHelp()
+    window.addEventListener('focus', recordVisibleHelp)
+    document.addEventListener('visibilitychange', recordVisibleHelp)
+    return () => { window.removeEventListener('focus', recordVisibleHelp); document.removeEventListener('visibilitychange', recordVisibleHelp) }
+  }, [appState.conversations, appState.activeConversationId, appState.activeScreen, practiceState.mode])
+  const [practiceChatDraft, setPracticeChatDraft] = useState<{ conversationId: string; draft: ChatDraft }>()
+  function chatAboutPractice(session: PracticeSession, question: PracticeQuestion, passage?: ChatSelectedPassage) {
+    const conversation = practiceChatConversation(`chat-${crypto.randomUUID()}`, session, question)
+    setPracticeChatDraft({ conversationId: conversation.id,
+      draft: { text: '', selectedPassage: passage } })
     updateAppState(current => {
-      const practice = current.practice ?? emptyPracticeState()
-      return { ...current, practice: { ...practice, mode,
-        ...(mode === 'practice' && practice.draftModelId === undefined ? { draftModelId: current.settings.application.defaultModelId } : {}),
-        ...(mode === 'practice' && !practice.activeSessionId && current.studyScope !== undefined ? { draftScope: current.studyScope } : {}) } }
+      const next = changeStudyScope(current, session.documents)
+      const practice = next.practice ?? emptyPracticeState()
+      return { ...next, activeScreen: 'chat', activeConversationId: conversation.id,
+        conversations: [conversation, ...next.conversations],
+        practice: { ...practice, mode: 'chat', activeSessionId: session.id,
+          sessions: practice.sessions.map(item => item.id !== session.id ? item : { ...item,
+            currentIndex: item.questions.findIndex(value => value.id === question.id) }) } }
     })
   }
-  function discussPractice(reference: PracticeReference) {
-    const session = practiceState.sessions.find(item => item.id === reference.sessionId)
-    if (!session) return
-    const conversation: Conversation = { id: createId('discussion'), modelId: session.modelId, title: 'Practice discussion', period: 'Today', messages: [], practiceReference: reference, documentScope: reference.documents }
-    updateAppState(current => ({ ...current, activeScreen: 'chat', activeConversationId: conversation.id,
-      conversations: [conversation, ...current.conversations], practice: { ...(current.practice ?? emptyPracticeState()), mode: 'chat' } }))
+  function practiceTopic(topic: PracticeTopic) {
+    updateAppState(current => {
+      const sources = (topic.sources ?? []).filter(source => source.materialId && source.documentId != null)
+      const scope = sources.length ? scopeRefs(sources.map(source => ({ materialId: source.materialId!, documentId: Number(source.documentId) }))) : current.studyScope ?? []
+      const next = changeStudyScope(current, scope)
+      return { ...next, activeScreen: 'practice',
+        practice: { ...(next.practice ?? emptyPracticeState()), mode: 'practice', activeSessionId: undefined,
+          draftTopic: topic, draftModelId: current.settings.application.defaultModelId } }
+    })
+  }
+  function setStudyScope(scope: StudyDocumentRef[]) {
+    updateAppState(current => changeStudyScope({ ...current, pendingInitialLibraryId: undefined }, scope))
   }
   const [appVersion, setAppVersion] = useState<string>('dev')
   const [mathStatus, setMathStatus] = useState<OllamaStatus | null>(null)
@@ -1307,7 +1276,10 @@ export function App() {
       detail: 'Local PDF preparation, source-backed chat, and configured model runtimes.'
     }
   ])
-  const [, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'local' | 'error'>('loading')
+  const [practiceHasSaveRecovery, setPracticeHasSaveRecovery] = useState(false)
+  const [saveProblem, setSaveProblem] = useState<AppFailure>()
+  const [saveRevision, retrySave] = useState(0)
+  const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'local' | 'error'>('loading')
   const [hasLoadedState, setHasLoadedState] = useState(false)
   const metadataModelKey = appState.models.filter(modelCanGenerate).map(contextMetadataIdentity).join('\n')
   useEffect(() => {
@@ -1324,12 +1296,11 @@ export function App() {
     }
     return () => { cancelled = true }
   }, [hasLoadedState, metadataModelKey])
-  const studyCatalog = useStudyDocuments(appState.materials, hasLoadedState)
+  const studyCatalog = useStudyDocuments(appState.materials, hasLoadedState, collectionList.filter(c => c.loaded).map(c => `${c.id}:${c.indexRevision}`).join('|'))
   useEffect(() => {
     if (studyCatalog.status !== 'ready') return
-    setAppState(current => initializeStudyScopes(current, studyCatalog.documents))
+    setAppState(current => selectInitialLibraryDocuments(initializeStudyScopes(current, studyCatalog.documents), studyCatalog.documents))
   }, [studyCatalog.status, studyCatalog.documents])
-  const [libraryCreateRequest, setLibraryCreateRequest] = useState(0)
   const [isChatSetupCardDismissed, setChatSetupCardDismissed] = useState(false)
   const [cloudSetup, setCloudSetup] = useState<{ model?: LocalModel; target: ModelSelectionTarget } | null>(null)
   const [cloudNotice, setCloudNotice] = useState('')
@@ -1338,6 +1309,7 @@ export function App() {
   const cancelledIndexRequestsRef = useRef(new Set<string>())
   const pausedIndexRequestsRef = useRef(new Set<string>())
   const indexRequestSequenceRef = useRef(new Map<string, number>())
+  const lastIndexProgressRef = useRef(new Map<string, MaterialIndexProgress>())
   const saveSequenceRef = useRef(0)
 
   useEffect(() => {
@@ -1348,15 +1320,47 @@ export function App() {
 
   function openCloudSetup(model?: LocalModel) { setCloudSetup({ model, target: studyModelTarget(appState) }) }
 
+  function connectLibraryModel(model: LocalModel) {
+    updateAppState(current => {
+      const models = mergeCloudConnectionModel(attachCloudProviderConnection(current.models, model), model)
+      const next = { ...current, models }
+      if (model.role === 'embedder') return { ...next, selectedEmbeddingModelId: model.id }
+      // A first-time user can ask a question immediately after preparing their library.
+      // Existing conversations keep their own model selection.
+      const defaultModel = models.find(item => item.id === current.settings.application.defaultModelId)
+      const emptyChat = current.conversations.find(chat => chat.id === current.activeConversationId)?.messages.length === 0
+      if (!current.settings.application.defaultModelId || (defaultModel?.status !== 'ready' && emptyChat)) {
+        return selectStudyModel({ ...next, settings: { ...current.settings,
+          application: { ...current.settings.application, defaultModelId: model.id } } }, model.id, studyModelTarget(current))
+      }
+      return next
+    })
+  }
+
   function connectedCloudGenerator(model: LocalModel) {
     if (!cloudSetup) return
     const target = cloudSetup.target
     updateAppState(current => {
-      const models = mergeCloudGenerator(current.models, model)
-      return selectStudyModel({ ...current, models }, models[0].id, target)
+      const migrated = attachCloudProviderConnection(current.models, model)
+      const models = mergeCloudConnectionModel(migrated, model)
+      const connected = models.find(candidate => candidate.connectionId === model.connectionId &&
+        candidate.remoteModelName === model.remoteModelName && (candidate.role ?? 'generator') === model.role)
+      if (!connected) return current
+      const modelId = connected.id
+      return model.role === 'embedder'
+        ? { ...current, models, selectedEmbeddingModelId: modelId }
+        : selectStudyModel({ ...current, models }, modelId, target)
     })
     setCloudSetup(null)
     setCloudNotice(`Connected · ${model.remoteModelName}`)
+  }
+
+  function forgotCloudConnections(connectionIds: string[]) {
+    updateAppState(current => ({
+      ...current,
+      models: disconnectCloudConnectionModels(current.models, connectionIds)
+    }))
+    setCloudNotice('API key removed · reconnect a model to continue')
   }
 
   useLayoutEffect(() => {
@@ -1380,14 +1384,16 @@ export function App() {
 
     let cancelled = false
 
-    Promise.all([bridge.getAppVersion(), bridge.loadAppState()])
-      .then(([version, savedState]) => {
+    Promise.all([bridge.getAppVersion(), bridge.loadAppState(), bridge.listCollections?.() ?? Promise.resolve([])])
+      .then(([version, savedState, collections]) => {
         if (cancelled) {
           return
         }
 
         const mergedState = mergeSavedState(savedState, version)
 
+        setCollectionList(collections)
+        if (typeof bridge.listCollections === 'function') mergedState.materials = mergedState.materials.filter(m => collections.some(c => c.loaded && c.id === m.collectionId))
         setAppVersion(version)
         setAppState(mergedState)
         setSaveStatus('saved')
@@ -1417,10 +1423,11 @@ export function App() {
             }
           })
 
+        const initialCollectionSequence = collectionChangeSequence.current
         void bridge
           .listMaterials()
           .then((materials) => {
-            if (!cancelled) {
+            if (!cancelled && initialCollectionSequence === collectionChangeSequence.current) {
               setAppState((current) => ({
                 ...current,
                 materials: mergeIndexedMaterialsWithPending(current.materials, materials)
@@ -1444,27 +1451,23 @@ export function App() {
     }
   }, [])
 
-  const chatSettings = useMemo(() => {
-    const settings = appState.settings
-    if (!settings.application.advancedMathEnabled || advancedMathModelInstalled(mathStatus)) return settings
-    return { ...settings, application: { ...settings.application, advancedMathEnabled: false } }
-  }, [appState.settings, mathStatus])
-
   function synchronizeMathStatus(status: OllamaStatus | null) {
     setMathStatus(status)
-    updateAppState(current => {
+    setAppState(current => {
       const application = current.settings.application
       const advancedMathEnabled = reconcileAdvancedMathEnabled(application.advancedMathEnabled, status)
       return advancedMathEnabled === application.advancedMathEnabled ? current : {
-        ...current, settings: { ...current.settings, application: { ...application, advancedMathEnabled } }
+        ...current, updatedAt: new Date().toISOString(), settings: { ...current.settings, application: { ...application, advancedMathEnabled } }
       }
     })
   }
 
-  const mathModelState = appState.models.filter(model => model.ollamaModelName === advancedMathModelName)
-    .map(model => model.status).join(',')
+  const activeConversation = appState.conversations.find(chat => chat.id === appState.activeConversationId)
+  const shouldCheckMathStatus = appState.activeScreen === 'settings' ||
+    (appState.activeScreen === 'chat' && (appState.settings.application.advancedMathEnabled ||
+      activeConversation?.messages.some(message => message.advancedMathUsed)))
   useEffect(() => {
-    if (!hasLoadedState || !window.tokensmith) return
+    if (!hasLoadedState || !shouldCheckMathStatus || !window.tokensmith?.getOllamaStatus) return
     let cancelled = false
     let sequence = 0
     async function refresh() {
@@ -1479,7 +1482,7 @@ export function App() {
     void refresh()
     window.addEventListener('focus', refresh)
     return () => { cancelled = true; window.removeEventListener('focus', refresh) }
-  }, [hasLoadedState, appState.activeScreen, mathModelState])
+  }, [hasLoadedState, shouldCheckMathStatus])
 
   useEffect(() => {
     if (!hasLoadedStateRef.current) {
@@ -1505,17 +1508,17 @@ export function App() {
       .saveAppState(stateToSave)
       .then(() => {
         if (saveSequenceRef.current === saveSequence) {
-          setSaveStatus('saved')
+          setSaveStatus('saved'); setSaveProblem(undefined)
         }
       })
-      .catch(() => {
+      .catch(reason => {
         if (saveSequenceRef.current === saveSequence) {
-          setSaveStatus('error')
+          setSaveProblem(saveFailure(reason)); setSaveStatus('error')
         }
       })
 
     return undefined
-  }, [appState])
+  }, [appState, saveRevision])
 
   useEffect(() => {
     if (!window.tokensmith) {
@@ -1523,8 +1526,14 @@ export function App() {
     }
 
     return window.tokensmith.onMaterialIndexProgress((progress) => {
+      // A completed/rejected request can still have queued worker events. Only the
+      // active request may change status; otherwise a late event can restart a failed job.
+      if (!activeIndexRequestsRef.current.has(progress.materialId)) return
+      if (!cancelledIndexRequestsRef.current.has(progress.materialId) && !pausedIndexRequestsRef.current.has(progress.materialId))
+        lastIndexProgressRef.current.set(progress.materialId, progress)
       updateAppState((current) => {
         if (
+          !activeIndexRequestsRef.current.has(progress.materialId) ||
           cancelledIndexRequestsRef.current.has(progress.materialId) ||
           pausedIndexRequestsRef.current.has(progress.materialId)
         ) {
@@ -1542,7 +1551,7 @@ export function App() {
               return {
                 ...material,
                 status: 'ready',
-                detail: 'Ready for chat',
+                detail: 'Ready for chat and practice',
                 indexing: undefined,
                 isActive: true
               }
@@ -1551,7 +1560,7 @@ export function App() {
             const nextMaterial: CourseMaterial = {
               ...material,
               status: progress.phase === 'error' ? 'needsReview' : 'indexing',
-              indexing: progress,
+              indexing: { ...progress, message: errorMessage(progress.message) },
               isActive: material.indexedAt ? material.isActive : false
             }
             const normalizedProgress = normalizeIndexingProgress(nextMaterial)
@@ -1576,15 +1585,11 @@ export function App() {
       const download = ollamaProgressToModelDownloadProgress(progress)
       updateAppState((current) => {
         if (download.status === 'removed') {
-          const selectedEmbeddingModel = current.models.find((model) => model.id === current.selectedEmbeddingModelId)
           const remainingModels = current.models.filter((model) => !modelMatchesDownload(model, download))
 
           return {
             ...current,
-            models: remainingModels,
-            selectedEmbeddingModelId: selectedEmbeddingModel && modelMatchesDownload(selectedEmbeddingModel, download)
-              ? firstEmbeddingModel(remainingModels)?.id ?? ''
-              : current.selectedEmbeddingModelId
+            models: remainingModels
           }
         }
 
@@ -1614,7 +1619,9 @@ export function App() {
     }
 
     for (const material of appState.materials) {
-      if (material.status !== 'indexing' || !material.path || activeIndexRequestsRef.current.has(material.id)) {
+      // Restore persisted jobs once. Explicit starts/retries handle every job already
+      // attempted this session, even if an older render still says it is indexing.
+      if (material.status !== 'indexing' || !material.path || indexRequestSequenceRef.current.has(material.id) || activeIndexRequestsRef.current.has(material.id)) {
         continue
       }
 
@@ -1628,7 +1635,7 @@ export function App() {
   function updateAppState(updater: (current: AppStateSnapshot) => AppStateSnapshot) {
     setAppState(current => {
       const next = updater(current)
-      return { ...next, studyScope: currentStudyScope(next) ?? next.studyScope, updatedAt: new Date().toISOString() }
+      return { ...next, updatedAt: new Date().toISOString() }
     })
   }
 
@@ -1661,6 +1668,37 @@ export function App() {
     })
   }
 
+  async function refreshCollections(collections: Collection[]) {
+    const sequence = ++collectionChangeSequence.current
+    setCollectionList(collections)
+    const loaded = new Set(collections.filter(c => c.loaded).map(c => c.id))
+    updateAppState(current => ({ ...current, materials: current.materials.filter(m => loaded.has(m.collectionId ?? '')),
+      practice: current.practice ? { ...current.practice, topicSuggestions: undefined } : undefined }))
+    const materials = await window.tokensmith!.listMaterials()
+    if (sequence === collectionChangeSequence.current) updateAppState(current => ({ ...current,
+      materials: mergeIndexedMaterialsWithPending(current.materials, materials) }))
+  }
+  async function unloadCollection(id: string) {
+    generation.api.stopForCollection(id)
+    for (const material of appState.materials.filter(m => m.collectionId === id)) {
+      cancelledIndexRequestsRef.current.add(material.id)
+      indexRequestSequenceRef.current.set(material.id, (indexRequestSequenceRef.current.get(material.id) ?? 0) + 1)
+      activeIndexRequestsRef.current.delete(material.id)
+    }
+    const next = await window.tokensmith!.unloadCollection(id)
+    await refreshCollections(next)
+  }
+  async function deleteLibrary(id: string) {
+    const next = await window.tokensmith!.deleteLibrary(id)
+    if (!next) return
+    generation.api.stopForCollection(id)
+    for (const material of appState.materials.filter(m => m.collectionId === id)) {
+      cancelledIndexRequestsRef.current.add(material.id)
+      indexRequestSequenceRef.current.set(material.id, (indexRequestSequenceRef.current.get(material.id) ?? 0) + 1)
+      activeIndexRequestsRef.current.delete(material.id)
+    }
+    await refreshCollections(next)
+  }
   function addMaterials(materials: CourseMaterial[]) {
     if (materials.length === 0) {
       return
@@ -1680,9 +1718,53 @@ export function App() {
       return {
         ...current,
         activeScreen: 'library',
+        pendingInitialLibraryId: current.pendingInitialLibraryId ?? (!current.materials.length && !current.studyScope?.length &&
+          current.conversations.every(chat => chat.messages.length === 0) ? newMaterials[0]?.collectionId : undefined),
         materials: [...newMaterials, ...current.materials]
       }
     })
+  }
+
+  async function addDocumentFolder() {
+    if (!window.tokensmith) throw new Error('Open the desktop app to choose a document folder.')
+    let created: Collection[] | undefined
+    await folderPreparation.pick(true, collectionList.map(library => library.name), async picked => {
+      if (!picked.path || !picked.preparation) return
+      const current = latestState.current
+      if (current.materials.some(material => material.path === picked.path)) throw new Error('This source is already in your libraries.')
+      const title = picked.title || 'Document Folder'
+      const collections = created ??= await window.tokensmith!.createLibrary(title)
+      const collection = collections[0]
+      await refreshCollections(collections)
+      const embedder = preparationSearchModel(current.models, picked.embeddingModelId)
+      const generator = preparationGenerator(current.models, picked.preparation.modelId, current.settings.application.defaultModelId, picked.preparation.ocr)
+      const preparation = { ...picked.preparation, modelId: picked.preparation.modelId || generator?.id, modelName: generator?.name }
+      const material: CourseMaterial = { id: `${collection.id}/folder-${crypto.randomUUID()}`, collectionId: collection.id,
+        collectionTitle: collection.name, title, path: picked.path, kind: picked.kind ?? 'folder', addedAt: new Date().toISOString(),
+        status: 'paused', detail: 'Set up models to prepare this folder.', isActive: false, preparation,
+        embeddingModelId: picked.embeddingModelId || embedder?.id }
+      addMaterials([material])
+      if (embedder && (generator || !preparationNeedsModel(preparation))) startMaterialIndexing(material.id, picked.path, embedder, { title, preparation, preparationModel: generator })
+    })
+  }
+
+  async function extractLibraryTopics(id: string, modelId?: string) {
+    if (!window.tokensmith || activeIndexRequestsRef.current.has(id)) return
+    const model = preparationGenerator(appState.models, modelId, appState.settings.application.defaultModelId)
+    if (!model) throw new Error('Choose an available chat model in Models to extract topics.')
+    activeIndexRequestsRef.current.add(id); pausedIndexRequestsRef.current.delete(id); cancelledIndexRequestsRef.current.delete(id)
+    updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === id ? {
+      ...item, status: 'indexing', error: undefined, indexing: { materialId: id, phase: 'topics', percent: 0, message: 'Extracting topics from indexed text' }
+    } : item) }))
+    try {
+      const result = await window.tokensmith.extractLibraryTopics(id, model)
+      if (!pausedIndexRequestsRef.current.has(id) && !cancelledIndexRequestsRef.current.has(id))
+        updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === id ? { ...result, indexing: undefined } : item) }))
+    } catch (reason) {
+      if (!pausedIndexRequestsRef.current.has(id) && !cancelledIndexRequestsRef.current.has(id))
+        updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === id ? { ...item, status: 'needsReview', error: reason instanceof Error ? reason.message : 'Topic extraction failed.' } : item) }))
+      throw reason
+    } finally { activeIndexRequestsRef.current.delete(id) }
   }
 
   function startMaterialIndexing(
@@ -1701,17 +1783,16 @@ export function App() {
 
     pausedIndexRequestsRef.current.delete(materialId)
     cancelledIndexRequestsRef.current.delete(materialId)
+    lastIndexProgressRef.current.delete(materialId)
     const requestSequence = (indexRequestSequenceRef.current.get(materialId) ?? 0) + 1
     indexRequestSequenceRef.current.set(materialId, requestSequence)
 
-    const indexingMaterial = appState.materials.find((material) => material.id === materialId)
-    const embeddingModel =
-      (embeddingModelOverride && modelCanEmbed(embeddingModelOverride) ? embeddingModelOverride : undefined) ??
-      appState.models.find((model) => model.id === indexingMaterial?.embeddingModelId && modelCanEmbed(model)) ??
-      appState.models.find((model) => model.id === appState.selectedEmbeddingModelId && modelCanEmbed(model)) ??
-      firstEmbeddingModel(appState.models)
+    const currentState = latestState.current
+    const indexingMaterial = currentState.materials.find((material) => material.id === materialId)
+    const embeddingModel = embeddingModelOverride ?? currentState.models.find(model =>
+      model.id === (indexingMaterial?.embeddingModelId || currentState.selectedEmbeddingModelId))
 
-    if (!embeddingModel) {
+    if (!embeddingModel || embeddingModel.status !== 'ready' || !modelCanEmbed(embeddingModel)) {
       updateAppState((current) => ({
         ...current,
         materials: current.materials.map((material) =>
@@ -1720,7 +1801,7 @@ export function App() {
                 ...material,
                 status: 'needsReview',
                 detail: 'Needs embedder',
-                error: 'Download the Nomic Embedder Model before preparing PDFs.',
+                error: embeddingModel?.engine === 'remote' ? appError('TS-CLOUD-001', { modelId: embeddingModel.id, operation: 'embedding' }).message : appError('TS-MODEL-002', { operation: 'embedding', modelId: embeddingModel?.id }).message,
                 indexing: undefined,
                 isActive: material.indexedAt ? material.isActive : false
               }
@@ -1731,9 +1812,8 @@ export function App() {
     }
 
     const preparation = options.preparation ?? indexingMaterial?.preparation ?? defaultPreparation()
-    const preparationModel = preparation.mode === 'ai'
-      ? options.preparationModel ?? appState.models.find(model =>
-        model.id === (preparation.modelId || appState.settings.application.defaultModelId) && model.role !== 'embedder')
+    const preparationModel = preparationNeedsModel(preparation)
+      ? options.preparationModel ?? preparationGenerator(currentState.models, preparation.modelId, currentState.settings.application.defaultModelId, preparation.ocr)
       : undefined
     updateAppState(current => ({ ...current, materials: current.materials.map(item => item.id === materialId ? {
       ...item, preparation, status: 'indexing', error: undefined,
@@ -1748,7 +1828,7 @@ export function App() {
         ...options,
         preparation,
         preparationModel,
-        embeddingGpuEnabled: appState.settings.application.embeddingGpuEnabled,
+        embeddingGpuEnabled: currentState.settings.application.embeddingGpuEnabled,
         title: options.title ?? indexingMaterial?.title,
         cleaningProfileId: options.cleaningProfileId ?? indexingMaterial?.cleaningProfileId,
         cleaningRuleIds:
@@ -1767,6 +1847,7 @@ export function App() {
         if (pausedIndexRequestsRef.current.has(materialId)) {
           return
         }
+        if (window.tokensmith?.listCollections) void window.tokensmith.listCollections().then(refreshCollections).catch(() => {})
 
         updateAppState((current) => {
           let didReplace = false
@@ -1804,10 +1885,16 @@ export function App() {
             : current
         })
       })
-      .catch((error) => {
+      .catch(async (error) => {
         if (indexRequestSequenceRef.current.get(materialId) !== requestSequence) {
           return
         }
+        const failed = latestState.current.materials.find(material => material.id === materialId)
+        const failedProgress = lastIndexProgressRef.current.get(materialId) ?? failed?.indexing
+        const prepared = failed && failedProgress?.resumePhase === 'topics'
+          ? (await window.tokensmith!.listMaterials().catch(() => [])).find(material =>
+            material.path === materialPath && material.collectionId === failed.collectionId) : undefined
+        if (indexRequestSequenceRef.current.get(materialId) !== requestSequence) return
         activeIndexRequestsRef.current.delete(materialId)
         if (cancelledIndexRequestsRef.current.delete(materialId)) {
           return
@@ -1822,11 +1909,14 @@ export function App() {
             material.id === materialId
               ? {
                   ...material,
+                  ...(prepared ? { id: prepared.id, collectionRevision: prepared.collectionRevision, chunkCount: prepared.chunkCount,
+                    indexedAt: prepared.indexedAt, fileCount: prepared.fileCount, wordCount: prepared.wordCount } : {}),
                   status: 'needsReview',
                   detail: 'Processing failed',
-                  error: readableErrorMessage(error, 'Processing failed'),
+                  error: error instanceof Error ? error.message : 'Processing failed',
                   indexing: {
-                    materialId,
+                    ...failedProgress,
+                    materialId: prepared?.id ?? materialId,
                     phase: 'error',
                     percent: material.indexing?.percent ?? 0,
                     message: 'Processing failed'
@@ -1906,6 +1996,17 @@ export function App() {
     modelInfo?: OllamaModelInfo
   ) {
     upsertModel(createOllamaEmbedderModel(modelName, baseUrl, modelInfo), true, null)
+  }
+
+  function registerImportedSearchModel(name: string, url: string, info: OllamaModelInfo, key: string, configuredId?: string) {
+    const installed = createOllamaEmbedderModel(name, url, info)
+    updateAppState(current => {
+      const existing = current.models.find(model => model.id === configuredId)
+      // Another endpoint or a chat model can already use the same local profile ID.
+      const id = existing?.id ?? (current.models.some(model => model.id === key) ? createId('model') : key)
+      const model = { ...existing, ...installed, role: existing?.role ?? installed.role, id }
+      return { ...current, models: [model, ...current.models.filter(other => other.id !== id)] }
+    })
   }
 
   async function latestOllamaModelInfo(modelName: string, baseUrl = defaultOllamaBaseUrl) {
@@ -2053,17 +2154,13 @@ export function App() {
   }
 
   function removeModel(model: LocalModel) {
-    const selectedEmbeddingModelWillBeRemoved = appState.selectedEmbeddingModelId === model.id
     const shouldRestoreOnRemoveFailure = !(model.engine === 'ollama' && model.status !== 'ready')
 
     updateAppState((current) => {
       const remainingModels = current.models.filter((item) => item.id !== model.id)
       return {
         ...current,
-        models: remainingModels,
-        selectedEmbeddingModelId: selectedEmbeddingModelWillBeRemoved
-          ? firstEmbeddingModel(remainingModels)?.id ?? ''
-          : current.selectedEmbeddingModelId
+        models: remainingModels
       }
     })
 
@@ -2071,7 +2168,6 @@ export function App() {
       setSaveStatus('error')
       if (shouldRestoreOnRemoveFailure) {
         upsertModel(model, false, null)
-        if (selectedEmbeddingModelWillBeRemoved) updateAppState(current => ({ ...current, selectedEmbeddingModelId: model.id }))
       }
     })
   }
@@ -2079,7 +2175,12 @@ export function App() {
   function resumeMaterialIndexing(materialId: string) {
     const material = appState.materials.find((item) => item.id === materialId)
 
-    if (!material?.path || material.status === 'indexing' || activeIndexRequestsRef.current.has(materialId)) {
+    if (!material?.path || !material.preparation || material.status === 'indexing' || activeIndexRequestsRef.current.has(materialId)) {
+      return
+    }
+
+    if ((material.indexing?.phase === 'topics' || material.indexing?.resumePhase === 'topics') && (material.chunkCount ?? 0) > 0) {
+      void extractLibraryTopics(materialId, material.preparation.modelId).catch(() => {})
       return
     }
 
@@ -2108,12 +2209,10 @@ export function App() {
       )
     }))
 
-    const embeddingModel =
-      appState.models.find((model) => model.id === material.embeddingModelId && modelCanEmbed(model)) ??
-      appState.models.find((model) => model.id === appState.selectedEmbeddingModelId && modelCanEmbed(model)) ??
-      firstEmbeddingModel(appState.models)
+    const embeddingModel = appState.models.find(model =>
+      model.id === (material.embeddingModelId || appState.selectedEmbeddingModelId))
 
-    if (!embeddingModel) {
+    if (!embeddingModel || !modelCanEmbed(embeddingModel)) {
       updateAppState((current) => ({
         ...current,
         materials: current.materials.map((item) =>
@@ -2122,7 +2221,7 @@ export function App() {
                 ...item,
                 status: 'needsReview',
                 detail: 'Needs embedder',
-                error: 'Download the Nomic Embedder Model before preparing PDFs.',
+                error: embeddingModel?.engine === 'remote' ? appError('TS-CLOUD-001', { modelId: embeddingModel.id, operation: 'embedding' }).message : appError('TS-MODEL-002', { operation: 'embedding', modelId: embeddingModel?.id }).message,
                 indexing: undefined,
                 isActive: item.indexedAt ? item.isActive : false
               }
@@ -2215,7 +2314,6 @@ export function App() {
   }
 
   const activeScreen = appState.activeScreen
-  const activeConversation = appState.conversations.find(chat => chat.id === appState.activeConversationId)
   const selectedModel = answerModel(appState.models, activeConversation?.modelId)
   const practiceModelId = practiceState.activeSessionId
     ? practiceState.sessions.find(session => session.id === practiceState.activeSessionId)?.modelId : practiceState.draftModelId
@@ -2227,8 +2325,11 @@ export function App() {
 
   return (
     <main className="desktop-app">
+      {saveProblem && !(activeScreen === 'practice' && practiceHasSaveRecovery) && <div className="save-recovery"><RecoveryNotice disabled={saveStatus === 'saving'} failure={saveProblem} actions={{ save: { label: 'Retry saving', run: () => retrySave(n => n + 1) } }}>
+        <p>Your latest changes are still in this window but have not been saved. Keep TokenSmith open until saving succeeds.{saveProblem.code === 'TS-APP-003' && ' Free some disk space, then retry.'}</p>
+      </RecoveryNotice></div>}
       <aside className="rail" aria-label="Primary navigation">
-        <nav className="rail-nav">
+        <nav className="rail-nav" aria-label="Primary navigation">
           {navItems.map((item) => {
             const Icon = item.icon
             const isActive = activeScreen === item.id
@@ -2244,7 +2345,11 @@ export function App() {
                 onClick={() =>
                   updateAppState((current) => ({
                     ...current,
-                    activeScreen: item.id
+                    activeScreen: item.id,
+                    practice: { ...(current.practice ?? emptyPracticeState()),
+                      ...(item.id === 'chat' || item.id === 'practice' ? { mode: item.id } : {}),
+                      ...(item.id === 'practice' && current.practice?.draftModelId === undefined
+                        ? { draftModelId: current.settings.application.defaultModelId } : {}) }
                   }))
                 }
               >
@@ -2261,27 +2366,30 @@ export function App() {
       </aside>
 
       <section className="workspace" aria-label={`${activeTitle} screen`}>
+        {folderPreparation.panel || <>
         {!hasLoadedState && <LoadingScreen />}
-        {hasLoadedState && (
+        {hasLoadedState && activeScreen === 'chat' && (
           <ChatScreen
+            {...studyPanels} onViewLog={openLog}
             progress={generation.api}
-            isActive={activeScreen === 'chat' && practiceState.mode === 'chat'}
-            onModeChange={setStudyMode}
-            catalog={studyCatalog} inheritScope={appState.studyScope ?? []}
+            isActive
+            onPracticeTopic={practiceTopic} practiceChatDraft={practiceChatDraft}
+            catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope}
             activeConversationId={appState.activeConversationId}
             conversations={appState.conversations}
             materials={appState.materials}
             models={appState.models}
             embeddingModels={embeddingModels}
-            isSetupCardDismissed={isChatSetupCardDismissed}
+            isSetupCardDismissed={isChatSetupCardDismissed || collectionList.length > 0}
             selectedModel={selectedModel}
-            settings={chatSettings}
+            settings={appState.settings}
+            mathStatus={mathStatus}
             onChatStateChange={updateChatState}
             onDismissSetupCard={() => setChatSetupCardDismissed(true)}
+            onAddDocumentFolder={addDocumentFolder}
             onInstallOllamaChatModel={installOllamaChatModel}
             onInstallOllamaEmbedderModel={installOllamaEmbedderModel}
             onOpenLibrary={() => {
-              setLibraryCreateRequest((request) => request + 1)
               updateAppState((current) => ({
                 ...current,
                 activeScreen: 'library'
@@ -2296,28 +2404,33 @@ export function App() {
             }
           />
         )}
-        {hasLoadedState && <PracticeScreen isActive={activeScreen === 'chat' && practiceState.mode === 'practice'}
-          state={practiceState} onChange={updatePractice} onModeChange={setStudyMode}
-          catalog={studyCatalog} inheritScope={appState.studyScope ?? []} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
+        {hasLoadedState && activeScreen === 'practice' && <PracticeScreen isActive
+          {...studyPanels} onViewLog={openLog}
+          onExtractTopics={extractLibraryTopics}
+          state={practiceState} onChange={updatePractice} onCommit={commitPractice} onSaveRecoveryChange={setPracticeHasSaveRecovery} onChat={chatAboutPractice}
+          materials={appState.materials} embeddingModels={embeddingModels}
+          catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
           modelSettingsFor={id => modelSettingsFor(appState.settings, id)}
           onSelectModel={selectModel} onConnectCloud={openCloudSetup}
           onManageModels={() => updateAppState(current => ({ ...current, activeScreen: 'models' }))}
           onOpenLibrary={() => updateAppState(current => ({ ...current, activeScreen: 'library' }))}
-          onDiscuss={discussPractice} onOpenSource={(source, sources) => void practiceReader.open(source, sources)}
-          sourceError={practiceReader.error} progress={generation.api} />}
-        {activeScreen === 'chat' && practiceState.mode === 'practice' && practiceReader.state &&
-          <SourceDocumentReader state={practiceReader.state} navigation={practiceReader.navigation} onClose={practiceReader.close} />}
+          readSource={readSourceDocument} SourceReader={SourceDocumentReader} progress={generation.api} />}
         {hasLoadedState && activeScreen === 'library' && (
           <LibraryScreen
+            onLocalSearchInstalled={registerImportedSearchModel}
+            documents={studyCatalog.documents} documentsLoading={studyCatalog.status === 'loading'} documentsError={studyCatalog.error} onReloadDocuments={studyCatalog.reload}
+            collections={collectionList} onCollectionsChange={refreshCollections} onUnloadCollection={unloadCollection} onDeleteLibrary={deleteLibrary}
             models={appState.models}
             selectedModelId={appState.settings.application.defaultModelId}
-            createRequest={libraryCreateRequest}
+            onModelConnected={connectLibraryModel} onConnectionsForgotten={forgotCloudConnections}
+            createRequest={0}
             materials={appState.materials}
             selectedEmbeddingModelId={appState.selectedEmbeddingModelId}
             onAddMaterials={addMaterials}
             onRemoveMaterial={removeMaterial}
             onResumeMaterialIndexing={resumeMaterialIndexing}
             onPauseMaterialIndexing={pauseMaterialIndexing}
+            onExtractTopics={extractLibraryTopics}
             onStartMaterialIndexing={startMaterialIndexing}
           />
         )}
@@ -2333,7 +2446,7 @@ export function App() {
             onSelectModel={selectModel}
             selectedEmbeddingModelId={appState.selectedEmbeddingModelId}
             selectedModelId={(practiceState.mode === 'practice' ? practiceModelId : activeConversation?.modelId) ?? ''}
-            modelSelectionLocked={practiceState.mode === 'practice' && Boolean(practiceState.activeSessionId)}
+            modelSelectionLocked={false}
             onConnectCloud={openCloudSetup}
             onOllamaStatusChange={synchronizeMathStatus}
           />
@@ -2344,16 +2457,28 @@ export function App() {
             mathStatus={mathStatus}
             onOpenModels={() => updateAppState(current => ({ ...current, activeScreen: 'models' }))} />
         )}
+        </>}
       </section>
-      <GenerationStatus progress={generation.current} onOpen={conversationId => updateAppState(current => ({
-        ...current, activeScreen: 'chat', activeConversationId: current.conversations.some(c => c.id === conversationId) ? conversationId : current.activeConversationId,
-        practice: { ...(current.practice ?? emptyPracticeState()),
-          mode: current.practice?.sessions.some(session => session.id === conversationId) ? 'practice' : 'chat',
-          activeSessionId: current.practice?.sessions.some(session => session.id === conversationId) ? conversationId : current.practice?.activeSessionId }
-      }))} />
+      {isLogCardOpen && <TokenSmithLogCard entries={logEntries} error={logError} logFile={logFile} status={logStatus}
+        onClose={() => setIsLogCardOpen(false)} onRefresh={refreshLogFile} />}
+      <GenerationStatus progress={generation.current}
+        preparation={appState.materials.find(material => material.status === 'indexing')}
+        onOpenPreparation={() => updateAppState(current => ({ ...current, activeScreen: 'library' }))}
+        onPausePreparation={() => { const material = appState.materials.find(item => item.status === 'indexing'); if (material) pauseMaterialIndexing(material.id) }}
+        onOpen={conversationId => updateAppState(current => {
+        if (conversationId === 'practice-topics') return { ...current, activeScreen: 'practice',
+          practice: { ...(current.practice ?? emptyPracticeState()), mode: 'practice', activeSessionId: undefined } }
+        const session = current.practice?.sessions.find(item => item.id === conversationId)
+        const next = session ? changeStudyScope(current, session.documents) : current
+        return { ...next, activeScreen: session ? 'practice' : 'chat',
+          activeConversationId: next.conversations.some(c => c.id === conversationId) ? conversationId : next.activeConversationId,
+          practice: { ...(next.practice ?? emptyPracticeState()), mode: session ? 'practice' : 'chat',
+            activeSessionId: session?.id ?? next.practice?.activeSessionId } }
+      })} />
       {cloudSetup && <CloudGeneratorDialog model={cloudSetup.model}
         localSearch={embeddingModels.length > 0 && embeddingModels.every(model => model.engine !== 'remote')}
-        onClose={() => setCloudSetup(null)} onConnected={connectedCloudGenerator} />}
+        configuredModels={appState.models}
+        onClose={() => setCloudSetup(null)} onConnected={connectedCloudGenerator} onForgotten={forgotCloudConnections} />}
       {cloudNotice && <div className="cloud-connected-notice" role="status">{cloudNotice}</div>}
     </main>
   )
@@ -2372,11 +2497,20 @@ function LoadingScreen() {
 }
 
 function ChatScreen({
+  historyOpen: isSidebarOpen,
+  onHistoryOpenChange: setIsSidebarOpen,
+  materialsOpen,
+  onMaterialsOpenChange: setMaterialsOpen,
+  collectionExpansion,
+  onCollectionExpansionChange,
+  onViewLog,
   progress,
   isActive,
-  onModeChange,
+  onPracticeTopic,
+  practiceChatDraft,
   catalog,
-  inheritScope,
+  scope: documentScope,
+  onScopeChange,
   activeConversationId,
   conversations,
   embeddingModels,
@@ -2384,9 +2518,11 @@ function ChatScreen({
   materials,
   models,
   selectedModel,
+  mathStatus,
   settings,
   onChatStateChange,
   onDismissSetupCard,
+  onAddDocumentFolder,
   onInstallOllamaChatModel,
   onInstallOllamaEmbedderModel,
   onOpenLibrary,
@@ -2398,9 +2534,12 @@ function ChatScreen({
 }: {
   progress: GenerationProgressApi
   isActive: boolean
-  onModeChange: (mode: StudyMode) => void
+  onViewLog: () => void
+  onPracticeTopic: (topic: PracticeTopic) => void
+  practiceChatDraft?: { conversationId: string; draft: ChatDraft }
   catalog: StudyCatalog
-  inheritScope: StudyDocumentRef[]
+  scope: StudyDocumentRef[]
+  onScopeChange: (scope: StudyDocumentRef[]) => void
   activeConversationId: string
   conversations: Conversation[]
   embeddingModels: LocalModel[]
@@ -2408,8 +2547,10 @@ function ChatScreen({
   materials: CourseMaterial[]
   models: LocalModel[]
   selectedModel?: LocalModel
+  mathStatus: OllamaStatus | null
   settings: TokenSmithSettings
   onDismissSetupCard: () => void
+  onAddDocumentFolder: () => Promise<void>
   onInstallOllamaChatModel: (modelName?: string, baseUrl?: string, modelInfo?: OllamaModelInfo) => void
   onInstallOllamaEmbedderModel: (modelName?: string, baseUrl?: string, modelInfo?: OllamaModelInfo) => void
   onOpenLibrary: () => void
@@ -2424,12 +2565,11 @@ function ChatScreen({
       'activeConversationId' | 'conversations'
     >
   ) => void
-}) {
+} & StudyPanels) {
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({})
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() => window.innerWidth > 800)
-  const [materialsOpen, setMaterialsOpen] = useState(() => window.innerWidth > 1200)
   const [pendingConversationId, setPendingConversationId] = useState<string | null>(null)
+  const [answerPreview, setAnswerPreview] = useState('')
   const [isPreparingFollowUps, setIsPreparingFollowUps] = useState(false)
   const foregroundRequestRef = useRef<string | null>(null)
   const stopStarterRef = useRef<(() => void) | null>(null)
@@ -2445,6 +2585,7 @@ function ChatScreen({
       void window.tokensmith?.cancelChatRequest?.(id).catch(() => {})
       foregroundRequestRef.current = null
     }
+    setAnswerPreview('')
     setIsPreparingFollowUps(false)
   }
   function beginForeground(kind: GenerationKind, label: string, inputChars = 0, runtimeSettings = selectedModelSettings) {
@@ -2454,7 +2595,7 @@ function ChatScreen({
     foregroundRequestRef.current = id
     reader.close()
     if (kind === 'answer' || kind === 'simplify') sourcePreview.begin(id)
-    if (selectedModel) progress.begin({ id, kind, label, conversationId: activeConversation.id, model: selectedModel,
+    if (selectedModel) progress.begin({ id, kind, label, conversationId: activeConversation.id, model: selectedModel, materialIds: documentScope.map(d => d.materialId),
       settings: runtimeSettings, inputChars, contextual: activeConversation.messages.length > 0,
       depth: settings.application.explanationDepth, count: settings.application.followUpSuggestionCount,
       onStop: handleStopResponse })
@@ -2463,20 +2604,24 @@ function ChatScreen({
   const [pendingExplanationId, setPendingExplanationId] = useState<string | null>(null)
   const [explanationError, setExplanationError] = useState<{ answerId: string; text: string; view: AnswerView } | null>(null)
   const explanationInFlightRef = useRef(false)
+  const [reviewPending, setReviewPending] = useState<{ answerId: string; view: AnswerView; requestId: string } | null>(null)
+  const [reviewError, setReviewError] = useState<{ answerId: string; view: AnswerView; text: string } | null>(null)
   const [pendingSources, setPendingSources] = useState<ChatSource[]>([])
+  const [modelPickerRequest, openModelPicker] = useState(0)
+  const [chatFailure, setChatFailure] = useState<AppFailure>()
   const [chatError, setChatError] = useState<string | null>(null)
-  const [expandedMessageId, setExpandedMessageId] = useState<string | null>(null)
   const [focusedAnswerId, setFocusedAnswerId] = useState<string | null>(null)
   const reader = useSourceReader(readSourceDocument)
-  const [automaticSource, setAutomaticSource] = useState<SourceReaderState | null>(null)
-  const sourcePreview = useMemo(() => createAnswerSourcePreview<SourceReaderState>(setAutomaticSource), [])
+  const { state: passage, controller: sourcePreview } = useSourcePane()
+  useEffect(() => {
+    if (!settings.application.showSources) { sourcePreview.dismiss(); reader.close() }
+    else if (!settings.application.readWhileWaiting) sourcePreview.dismissAutomatic()
+  }, [settings.application.showSources, settings.application.readWhileWaiting, sourcePreview])
   useLayoutEffect(() => {
     sourcePreview.dismiss()
     reader.close()
   }, [isActive, activeConversationId, sourcePreview, reader.close])
   const [sourceTrayError, setSourceTrayError] = useState<string | null>(null)
-  const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null)
-  const [renameDraft, setRenameDraft] = useState('')
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null)
   const [ollamaSetupPhase, setOllamaSetupPhase] = useState<'idle' | 'checking' | 'opening' | 'starting' | 'error'>('idle')
   const [ollamaPullingModel, setOllamaPullingModel] = useState<'chat' | 'embedder' | null>(null)
@@ -2484,11 +2629,8 @@ function ChatScreen({
   const [ollamaSetupError, setOllamaSetupError] = useState<string | null>(null)
   const [starterQuestionSuggestions, setStarterQuestionSuggestions] = useState<string[]>([])
   const [starterQuestionStatus, setStarterQuestionStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [starterRetry, retryStarter] = useState(0)
   const [starterQuestionError, setStarterQuestionError] = useState<string | null>(null)
-  const [isLogCardOpen, setIsLogCardOpen] = useState(false)
-  const [logFile, setLogFile] = useState<TokenSmithLogFile | null>(null)
-  const [logStatus, setLogStatus] = useState<'idle' | 'loading' | 'error'>('idle')
-  const [logError, setLogError] = useState<string | null>(null)
   const requestSequenceRef = useRef(0)
   const starterQuestionRequestSequenceRef = useRef(0)
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -2507,20 +2649,44 @@ function ChatScreen({
   function clearDraft() {
     setDrafts((current) => ({ ...current, [activeConversation.id]: { text: '' } }))
   }
-  const documentScope = activeConversation.documentScope ?? inheritScope
+  useEffect(() => {
+    if (!practiceChatDraft) return
+    setDrafts(current => ({ ...current, [practiceChatDraft.conversationId]: practiceChatDraft.draft }))
+    composerInputRef.current?.focus()
+  }, [practiceChatDraft])
+  const readyDocuments = new Set(catalog.documents.map(item => `${item.materialId}:${item.documentId}`))
+  const practiceScopeReady = catalog.status === 'ready' && documentScope.length > 0 &&
+    documentScope.every(item => readyDocuments.has(`${item.materialId}:${item.documentId}`))
+  function canPracticeAnswer(message: ChatMessage) {
+    const sources = answerForDisplay(message).sources ?? []
+    return sources.length ? catalog.status === 'ready' && sources.every(source =>
+      source.materialId && source.documentId != null && readyDocuments.has(`${source.materialId}:${source.documentId}`)) : practiceScopeReady
+  }
+  function practiceAnswer(message: ChatMessage) {
+    if (!canPracticeAnswer(message)) return
+    const index = activeConversation.messages.findIndex(item => item.id === message.id)
+    const question = activeConversation.messages.slice(0, index).reverse().find(item => item.role === 'user')
+    if (!question) return
+    const answer = answerForDisplay(message)
+    onPracticeTopic({ title: question.text.slice(0, 120), question: question.text, answer: answer.text,
+      conversationId: activeConversation.id, answerId: message.id, sources: answer.sources ?? [] })
+  }
   const scopeMaterialIds = new Set(documentScope.map(item => item.materialId))
   const activeMaterials = materials.filter(material => scopeMaterialIds.has(material.id)).map(material => ({ ...material, isActive: true }))
   function changeDocumentScope(documentScope: StudyDocumentRef[]) {
+    handleStopResponse()
     stopStarterRef.current?.()
-    onChatStateChange(current => ({ ...current, conversations: current.conversations.map(chat =>
-      chat.id === activeConversation.id ? { ...chat, documentScope } : chat) }))
+    onScopeChange(documentScope)
   }
+  const mathReviewer = useMemo(() => advancedMathModelInstalled(mathStatus)
+    ? createOllamaChatModel(advancedMathModelName, defaultOllamaBaseUrl,
+      mathStatus?.models.find(model => model.name.toLowerCase() === advancedMathModelName)) : undefined, [mathStatus])
   const selectedModelLabel = selectedModel ? displayModelName(selectedModel) : 'Choose a model'
   const sourceMessages = activeConversation.messages.filter(
     (message) => message.role === 'assistant' && (message.sources?.length ?? 0) > 0
   )
   const selectedSourceMessage =
-    sourceMessages.find((message) => message.id === (focusedAnswerId ?? expandedMessageId)) ?? sourceMessages[sourceMessages.length - 1]
+    sourceMessages.find((message) => message.id === focusedAnswerId) ?? sourceMessages[sourceMessages.length - 1]
   const selectedSources = useMemo(() => {
     if (!settings.application.showSources) {
       return []
@@ -2529,8 +2695,16 @@ function ChatScreen({
     return sources.slice(0, maxSourceTrayCards)
   }, [isPending, pendingSources, selectedSourceMessage, settings.application.showSources])
   const activeMaterialKey = studyScopeKey(documentScope)
+  const previousScopeKey = useRef(activeMaterialKey)
+  useLayoutEffect(() => {
+    if (previousScopeKey.current === activeMaterialKey) return
+    previousScopeKey.current = activeMaterialKey
+    handleStopResponse()
+    sourcePreview.dismiss()
+    reader.close()
+    setChatError(null); setChatFailure(undefined)
+  }, [activeMaterialKey])
   const selectedModelSettings = selectedModel ? modelSettingsFor(settings, selectedModel.id) : settings.modelDefaults
-  const logEntries = useMemo(() => parseTokenSmithLog(logFile?.text ?? ''), [logFile?.text])
   const canSuggestStarterQuestions =
     isActive &&
     !activeConversation.practiceReference &&
@@ -2538,7 +2712,7 @@ function ChatScreen({
     !pendingConversationId &&
     Boolean(selectedModel) &&
     selectedModel?.status === 'ready' &&
-    documentScope.length > 0 && catalog.status === 'ready' &&
+    documentScope.length > 0 && practiceScopeReady &&
     settings.application.suggestionMode !== 'off'
   const readyChatModel = models.find((model) => model.status === 'ready' && modelCanGenerate(model))
   const readyEmbeddingModel = models.find((model) => model.status === 'ready' && modelCanEmbed(model))
@@ -2557,35 +2731,22 @@ function ChatScreen({
   const setupRecommendation = useMemo<ModelRecommendation | null>(
     () =>
       setupDeviceCapabilities
-        ? recommendModel(setupDeviceCapabilities, localModelCatalog, defaultDeviceTierPolicy)
+        ? recommendModel(setupDeviceCapabilities, localModelCatalog.filter(model => model.id === 'gemma4:26b' || model.id === 'gemma4:e4b'), defaultDeviceTierPolicy)
         : null,
     [setupDeviceCapabilities]
   )
-  const recommendsCloudChat = setupRecommendation?.kind === 'cloud'
-  const setupChatModelName = recommendsCloudChat
-    ? null
-    : setupRecommendation?.recommendedModelId ?? recommendedOllamaChatModel
-  const setupChatModelLabel = recommendsCloudChat
-    ? setupRecommendation?.recommendedModelName ?? 'a cloud model'
-    : setupRecommendation?.recommendedModelName ?? 'Gemma 4 E4B'
+  const setupChatModelName = setupRecommendation?.recommendedModelId === 'gemma4:26b' ? 'gemma4:26b' : 'gemma4:e4b'
+  const setupChatModelLabel = setupChatModelName === 'gemma4:26b' ? 'Gemma 4 26B A4B' : 'Gemma 4 E4B'
   const composerPlaceholder = selectedModel
-      ? 'Ask about your materials...'
+      ? 'Ask about your documents...'
       : needsDocumentSetup
-        ? 'Add your materials, then choose a chat model...'
+        ? 'Add documents to a library, then choose a chat model...'
         : 'Choose a recommended model to ask questions...'
 
   useEffect(() => {
     setEditingQuestionId(null)
     setFocusedAnswerId(null)
   }, [activeConversation.id])
-
-  useLayoutEffect(() => {
-    if (!isActive) return
-    const input = composerInputRef.current
-    if (!input) return
-    input.style.height = 'auto'
-    input.style.height = `${Math.min(input.scrollHeight, 180)}px`
-  }, [draft, isActive])
 
   useEffect(() => {
     if (!isActive || (!needsModelSetup && !needsDocumentSetup) || !window.tokensmith?.getOllamaStatus) {
@@ -2667,7 +2828,7 @@ function ChatScreen({
       if (stopStarterRef.current === stop) stopStarterRef.current = null
     }
     const startTimer = window.setTimeout(() => {
-      progress.begin({ id: requestId, kind: 'starter', label: 'Preparing questions', conversationId: activeConversation.id,
+      progress.begin({ id: requestId, kind: 'starter', label: 'Preparing questions', conversationId: activeConversation.id, materialIds: documentScope.map(d => d.materialId),
         model: selectedModel, settings: selectedModelSettings, count: settings.application.followUpSuggestionCount, onStop: stop })
       void tokensmith
         .suggestChatQuestions(requestId, {
@@ -2701,6 +2862,7 @@ function ChatScreen({
     activeConversation.id,
     activeConversation.messages.length,
     activeMaterialKey,
+    starterRetry,
     canSuggestStarterQuestions,
     selectedModel?.id,
     selectedModelSettings.starterQuestionPrompt,
@@ -2709,6 +2871,7 @@ function ChatScreen({
   ])
 
   function handleNewChat() {
+    if (window.innerWidth <= 800) setIsSidebarOpen(false)
     cancelForeground()
     requestSequenceRef.current += 1
 
@@ -2718,7 +2881,7 @@ function ChatScreen({
       title: 'New Study Chat',
       period: 'Today',
       messages: [],
-      documentScope: scopeRefs(inheritScope)
+      documentScope: scopeRefs(documentScope)
     }
 
     onChatStateChange((current) => ({
@@ -2730,13 +2893,10 @@ function ChatScreen({
     explanationInFlightRef.current = false
     setPendingStatusText(null)
     setPendingSources([])
-    setChatError(null)
-    setExpandedMessageId(null)
+    setChatError(null); setChatFailure(undefined)
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setRenamingConversationId(null)
-    setRenameDraft('')
   }
 
   function handleStopResponse() {
@@ -2750,59 +2910,24 @@ function ChatScreen({
   }
 
   function handleSelectConversation(conversationId: string) {
-    setRenamingConversationId(null)
-    setRenameDraft('')
+    if (window.innerWidth <= 800) setIsSidebarOpen(false)
     reader.close()
     setSourceTrayError(null)
     setPendingSources([])
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
     onChatStateChange((current) => ({
       ...current,
       activeConversationId: conversationId
     }))
   }
 
-  function handleStartRenameConversation(conversationId: string) {
-    const conversation = conversations.find((item) => item.id === conversationId)
-    if (!conversation) {
-      return
-    }
-
-    setRenamingConversationId(conversationId)
-    setRenameDraft(conversation.title)
-  }
-
-  function handleCommitRenameConversation() {
-    if (!renamingConversationId) {
-      return
-    }
-
-    const conversation = conversations.find((item) => item.id === renamingConversationId)
-    const nextTitle = renameDraft.trim()
-    const conversationId = renamingConversationId
-
-    setRenamingConversationId(null)
-    setRenameDraft('')
-
-    if (!conversation) {
-      return
-    }
-
-    if (!nextTitle || nextTitle === conversation.title) {
-      return
-    }
-
+  function handleRenameConversation(conversationId: string, title: string) {
     onChatStateChange((current) => ({
       ...current,
       conversations: current.conversations.map((item) =>
-        item.id === conversationId ? { ...item, title: nextTitle } : item
+        item.id === conversationId ? { ...item, title } : item
       )
     }))
-  }
-
-  function handleCancelRenameConversation() {
-    setRenamingConversationId(null)
-    setRenameDraft('')
   }
 
   function handleDeleteConversation(conversationId: string) {
@@ -2825,7 +2950,7 @@ function ChatScreen({
 
     onChatStateChange((current) => {
       const remainingConversations = current.conversations.filter((item) => item.id !== conversationId)
-      const nextConversations = remainingConversations.length > 0 ? remainingConversations : [{ ...createFreshConversation(settings.application.defaultModelId), documentScope: scopeRefs(inheritScope) }]
+      const nextConversations = remainingConversations.length > 0 ? remainingConversations : [{ ...createFreshConversation(settings.application.defaultModelId), documentScope: scopeRefs(documentScope) }]
       const nextActiveConversationId =
         current.activeConversationId === conversationId ? nextConversations[0].id : current.activeConversationId
 
@@ -2842,15 +2967,10 @@ function ChatScreen({
       setPendingStatusText(null)
       setPendingSources([])
     }
-    if (renamingConversationId === conversationId) {
-      setRenamingConversationId(null)
-      setRenameDraft('')
-    }
-    setExpandedMessageId(null)
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
   }
 
   function handleClearConversations() {
@@ -2858,7 +2978,7 @@ function ChatScreen({
       return
     }
 
-    const freshConversation = { ...createFreshConversation(settings.application.defaultModelId), documentScope: scopeRefs(inheritScope) }
+    const freshConversation = { ...createFreshConversation(settings.application.defaultModelId), documentScope: scopeRefs(documentScope) }
     cancelForeground()
     requestSequenceRef.current += 1
 
@@ -2873,13 +2993,10 @@ function ChatScreen({
     explanationInFlightRef.current = false
     setPendingStatusText(null)
     setPendingSources([])
-    setExpandedMessageId(null)
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setChatError(null)
-    setRenamingConversationId(null)
-    setRenameDraft('')
+    setChatError(null); setChatFailure(undefined)
   }
 
   function handleCopyQuestion(text: string) {
@@ -2905,31 +3022,6 @@ function ChatScreen({
 
   function handleUseStarterQuestion(question: string) {
     void submitPrompt(question)
-  }
-
-  async function refreshLogFile() {
-    if (!window.tokensmith?.getLogFile) {
-      setLogStatus('error')
-      setLogError('TokenSmith log is not available in this build.')
-      return
-    }
-
-    setLogStatus('loading')
-    setLogError(null)
-
-    try {
-      const nextLogFile = await window.tokensmith.getLogFile()
-      setLogFile(nextLogFile)
-      setLogStatus('idle')
-    } catch (error) {
-      setLogStatus('error')
-      setLogError(readableErrorMessage(error, 'Could not read the TokenSmith log.'))
-    }
-  }
-
-  function handleOpenLogCard() {
-    setIsLogCardOpen(true)
-    void refreshLogFile()
   }
 
   async function refreshOllamaStatus() {
@@ -3270,54 +3362,18 @@ function ChatScreen({
     )
   }
 
-  function documentSetupLabel() {
-    if (hasReadyMaterials) {
-      return 'PDFs are ready for chat.'
-    }
-
-    if (hasIndexingMaterials) {
-      return 'Preparing your PDFs...'
-    }
-
-    if (!readyEmbeddingModel) {
-      return 'Download models first so TokenSmith can prepare your PDFs.'
-    }
-
-    return 'Choose the folder with your PDFs.'
-  }
-
+  const [addingDocumentFolder, setAddingDocumentFolder] = useState(false)
+  const [documentFolderError, setDocumentFolderError] = useState('')
   function renderDocumentSetupAction() {
-    if (hasReadyMaterials) {
-      return (
-        <span className="chat-setup-status is-ready">
-          <Check size={16} aria-hidden="true" />
-          <span>Ready</span>
-        </span>
-      )
-    }
-
-    if (hasIndexingMaterials) {
-      return (
-        <span className="chat-setup-status">
-          <Loader2 size={16} aria-hidden="true" />
-          <span>Preparing...</span>
-        </span>
-      )
-    }
-
-    if (!readyEmbeddingModel) {
-      return (
-        <span className="chat-setup-status">
-          <span>Download models first</span>
-        </span>
-      )
-    }
-
-    return (
-      <button className="model-action-button" type="button" onClick={onOpenLibrary}>
-        <span>Choose Folder</span>
-      </button>
-    )
+    return <div className="chat-setup-action">
+      <button className="model-action-button" type="button" disabled={addingDocumentFolder} onClick={async () => {
+        setAddingDocumentFolder(true); setDocumentFolderError('')
+        try { await onAddDocumentFolder() }
+        catch (reason) { setDocumentFolderError(readableErrorMessage(reason, 'Could not add the document folder.')) }
+        finally { setAddingDocumentFolder(false) }
+      }}><span>{addingDocumentFolder ? 'Adding folder…' : 'Add documents'}</span></button>
+      {documentFolderError && <small className="model-download-error" role="alert">{documentFolderError}</small>}
+    </div>
   }
 
   function renderSetupStepNumber(step: number, isReady: boolean) {
@@ -3326,7 +3382,7 @@ function ChatScreen({
 
   function ollamaInstallSetupLabel() {
     if (ollamaStatus?.running) {
-      return 'Ollama is ready.'
+      return null
     }
 
     if (ollamaSetupPhase === 'checking') {
@@ -3359,9 +3415,13 @@ function ChatScreen({
       return (
         <span className="chat-setup-status is-ready">
           <Check size={16} aria-hidden="true" />
-          <span>Ready</span>
+          <span>Ollama is ready</span>
         </span>
       )
+    }
+
+    if (isMacAppStore()) {
+      return <div className="chat-setup-action"><button className="model-action-button" type="button" disabled={isBusy} onClick={refreshOllamaStatus}>Recheck connection</button></div>
     }
 
     if (isBusy) {
@@ -3402,14 +3462,13 @@ function ChatScreen({
   }
 
   function downloadModelsSetupLabel() {
+    if (readyEmbeddingModel && readyChatModel) return 'Both models are ready.'
     if (setupDeviceCapabilityState === 'checking') {
-      return 'Checking which model fits this device...'
+      return null
     }
 
     if (!ollamaStatus?.running) {
-      return recommendsCloudChat
-        ? 'Start Ollama to set up PDF search, then connect the cloud chat model.'
-        : 'Start Ollama, then download the recommended models.'
+      return 'Start Ollama, then download the recommended models.'
     }
 
     if (ollamaPullingModel === 'embedder') {
@@ -3420,25 +3479,15 @@ function ChatScreen({
       return `Downloading ${setupChatModelLabel}...`
     }
 
-    if (readyEmbeddingModel && readyChatModel) {
-      return 'Both models are ready.'
-    }
-
-    if (recommendsCloudChat) {
-      return readyEmbeddingModel
-        ? `PDF search is ready. Connect ${setupChatModelLabel} for chat.`
-        : `Download Nomic for PDF search, then connect ${setupChatModelLabel} for chat.`
-    }
-
     if (readyEmbeddingModel) {
-      return 'Nomic Embedder Model is ready.'
+      return null
     }
 
     if (readyChatModel) {
       return `${setupChatModelLabel} is ready.`
     }
 
-    return `Download Nomic and the recommended ${setupChatModelLabel}.`
+    return null
   }
 
   function renderDownloadModelControl(role: 'embedder' | 'chat') {
@@ -3463,9 +3512,9 @@ function ChatScreen({
             <span>{shortLabel} ready</span>
           </span>
           {removableModel && (
-            <button className="model-action-button is-danger" type="button" onClick={() => handleDeleteOllamaSetupModel(role)}>
+            <button className="model-action-button is-danger" type="button" aria-label={isEmbedder ? 'Delete Embedding Model' : 'Delete Chat Model'} onClick={() => handleDeleteOllamaSetupModel(role)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Delete</span>
+              <span className="setup-delete-full" aria-hidden="true">{isEmbedder ? 'Delete Embedding Model' : 'Delete Chat Model'}</span><span className="setup-delete-short" aria-hidden="true">Delete</span>
             </button>
           )}
         </div>
@@ -3480,9 +3529,9 @@ function ChatScreen({
               <Pause size={16} aria-hidden="true" />
               <span>Pause</span>
             </button>
-            <button className="model-action-button is-danger" type="button" onClick={() => handleDeleteOllamaSetupModel(role)}>
+            <button className="model-action-button is-danger" type="button" aria-label={isEmbedder ? 'Delete Embedding Model' : 'Delete Chat Model'} onClick={() => handleDeleteOllamaSetupModel(role)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Delete</span>
+              <span className="setup-delete-full" aria-hidden="true">{isEmbedder ? 'Delete Embedding Model' : 'Delete Chat Model'}</span><span className="setup-delete-short" aria-hidden="true">Delete</span>
             </button>
           </div>
           {renderOllamaPullProgress(role)}
@@ -3502,9 +3551,9 @@ function ChatScreen({
             >
               <span>{progress?.status === 'incomplete' ? 'Resume' : downloadLabel}</span>
             </button>
-            <button className="model-action-button is-danger" type="button" onClick={() => handleDeleteOllamaSetupModel(role)}>
+            <button className="model-action-button is-danger" type="button" aria-label={isEmbedder ? 'Delete Embedding Model' : 'Delete Chat Model'} onClick={() => handleDeleteOllamaSetupModel(role)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Delete</span>
+              <span className="setup-delete-full" aria-hidden="true">{isEmbedder ? 'Delete Embedding Model' : 'Delete Chat Model'}</span><span className="setup-delete-short" aria-hidden="true">Delete</span>
             </button>
           </div>
           {renderOllamaPullProgress(role)}
@@ -3525,6 +3574,9 @@ function ChatScreen({
   }
 
   function renderDownloadModelsAction() {
+    if (readyEmbeddingModel && readyChatModel) {
+      return <span className="chat-setup-status is-ready"><Check size={16} aria-hidden="true" /><span>Models are ready</span></span>
+    }
     if (!ollamaStatus?.running) {
       return (
         <span className="chat-setup-status">
@@ -3533,25 +3585,10 @@ function ChatScreen({
       )
     }
 
-    if (readyEmbeddingModel && readyChatModel) {
-      return (
-        <span className="chat-setup-status is-ready">
-          <Check size={16} aria-hidden="true" />
-          <span>Ready</span>
-        </span>
-      )
-    }
-
     return (
       <div className="chat-setup-action is-wide">
         {renderDownloadModelControl('embedder')}
-        {recommendsCloudChat ? (
-          <button className="model-action-button" type="button" onClick={() => onConnectCloud()}>
-            <span>Connect {setupChatModelLabel}</span>
-          </button>
-        ) : (
-          renderDownloadModelControl('chat')
-        )}
+        {renderDownloadModelControl('chat')}
         {ollamaSetupError && <small className="model-download-error">{ollamaSetupError}</small>}
       </div>
     )
@@ -3562,24 +3599,49 @@ function ChatScreen({
       return null
     }
 
+    if (isMacAppStore()) {
+      return <section className="chat-setup-card chat-setup-mas" aria-label="Model setup">
+        <div className="chat-setup-header"><div className="chat-setup-heading">
+          <h2>Setup TokenSmith</h2><p>Choose cloud models or connect to Ollama. Ollama is optional.</p>
+        </div><button className="chat-setup-dismiss" type="button" onClick={onDismissSetupCard} aria-label="Hide setup guide"><X size={18} /></button></div>
+        <div className="chat-setup-steps">
+          <div className="chat-setup-step">{renderSetupStepNumber(1, Boolean(readyChatModel && readyEmbeddingModel))}
+            <div className="chat-setup-copy"><strong>Connect your models</strong><span>Choose a chat model and an embedding model for document search. Both can use a cloud provider.</span></div>
+            <button className="model-action-button" type="button" onClick={() => onConnectCloud()}>Connect a cloud model</button>
+          </div>
+          <div className="chat-setup-step">{renderSetupStepNumber(2, hasReadyMaterials)}
+            <div className="chat-setup-copy"><strong>Documents</strong></div>{renderDocumentSetupAction()}
+          </div>
+        </div>
+        <div className="cloud-generator-entry chat-setup-connect"><div><strong>Optional Ollama connection</strong>
+          <p>Connect models from an Ollama server you already run. Manage Ollama and its models outside TokenSmith.</p></div>
+          <button className="secondary-action" type="button" onClick={onManageModels}>Connect Ollama models</button>
+        </div>
+      </section>
+    }
+
     return (
       <section className="chat-setup-card" aria-label="Model setup">
         <div className="chat-setup-header">
           <div className="chat-setup-heading">
-            <p className="section-kicker">FIRST-TIME TOKENSMITH SETUP</p>
-            <h2>Set up TokenSmith</h2>
-            <p>Set up PDF search on this device, then choose a local or cloud chat model.</p>
+            <h2>Setup TokenSmith</h2>
+            <p>Add a PDF or Markdown file and choose cloud or local models.</p>
           </div>
           <button className="chat-setup-dismiss" type="button" onClick={onDismissSetupCard} aria-label="Hide setup guide" title="Hide setup guide">
             <X size={18} aria-hidden="true" />
           </button>
         </div>
+        <div className="cloud-generator-entry chat-setup-connect">
+          {renderDocumentSetupAction()}
+          <button type="button" className="secondary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button>
+        </div>
+        <p className="library-hint">Local model setup (optional)</p>
         <div className="chat-setup-steps">
           <div className="chat-setup-step">
             {renderSetupStepNumber(1, Boolean(ollamaStatus?.running))}
           <div className="chat-setup-copy">
-              <strong>Set up Ollama</strong>
-              <span>{ollamaInstallSetupLabel()}</span>
+              <strong>Setup Ollama</strong>
+              {ollamaInstallSetupLabel() && <span>{ollamaInstallSetupLabel()}</span>}
             </div>
             {renderOllamaInstallAction()}
           </div>
@@ -3587,32 +3649,13 @@ function ChatScreen({
           <div className="chat-setup-step">
             {renderSetupStepNumber(2, Boolean(readyEmbeddingModel && readyChatModel))}
             <div className="chat-setup-copy">
-              <strong>Download models</strong>
-              <span>{downloadModelsSetupLabel()}</span>
+              <strong>Download Embedding and Chat Models</strong>
+              {downloadModelsSetupLabel() && <span>{downloadModelsSetupLabel()}</span>}
             </div>
             {renderDownloadModelsAction()}
           </div>
 
-          <div className="chat-setup-step">
-            {renderSetupStepNumber(3, hasReadyMaterials)}
-            <div className="chat-setup-copy">
-              <strong>Add PDFs</strong>
-              <span>{documentSetupLabel()}</span>
-            </div>
-            {renderDocumentSetupAction()}
-          </div>
         </div>
-        {setupRecommendation && (
-          <div className="cloud-generator-entry">
-            <div>
-              <strong>Recommended for this device: {setupChatModelLabel}</strong>
-            </div>
-          </div>
-        )}
-        {needsChatModelSetup && !recommendsCloudChat && <div className="cloud-generator-entry">
-          <div><strong>Prefer a cloud chat model?</strong><p>Connect your API key and keep PDF search on this device.</p></div>
-          <button type="button" className="secondary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button>
-        </div>}
       </section>
     )
   }
@@ -3629,7 +3672,7 @@ function ChatScreen({
           <span>Suggested questions</span>
         </div>
         {starterQuestionStatus === 'loading' ? null : starterQuestionStatus === 'error' ? (
-          <p className="starter-question-status is-error">{starterQuestionError}</p>
+          <div className="starter-question-status is-error" role="alert"><p>{starterQuestionError}</p><button type="button" className="secondary-action" onClick={() => retryStarter(value => value + 1)}>Retry suggested questions</button></div>
         ) : (
           <div className="follow-up-list">
             {starterQuestionSuggestions.map((question) => (
@@ -3649,29 +3692,33 @@ function ChatScreen({
     )
   }
 
-  function previewFirstSource(requestId: string, sources: ChatSource[]) {
-    const source = sources[0]
-    if (!settings.application.showSources || !source || !canOpenSource(source)) return
-    void sourcePreview.open(requestId, async () => ({
-      document: await readSourceDocument(source), ...sourceNavigationList(source, sources), inline: true
-    }))
+  function previewFirstSource(requestId: string, sources: ChatSource[], question: string) {
+    if (!settings.application.showSources || !settings.application.readWhileWaiting) return
+    if (sourcePreview.open(requestId, sources, question)) setMaterialsOpen(true)
+  }
+
+  function showSourcePassage(source: ChatSource, sources: ChatSource[], question?: string) {
+    reader.close()
+    setSourceTrayError(null)
+    sourcePreview.select(source, sources, question)
+    setMaterialsOpen(true)
   }
 
   function handleOpenSource(source: ChatSource) {
-    sourcePreview.dismiss()
-    setSourceTrayError(null)
     const sources = isPending ? pendingSources : selectedSourceMessage ? answerForDisplay(selectedSourceMessage).sources ?? [] : []
-    void reader.open(source, sources)
+    const answer = isPending && pendingExplanationId
+      ? activeConversation.messages.find(message => message.id === pendingExplanationId) : selectedSourceMessage
+    const question = isPending && !pendingExplanationId
+      ? activeConversation.messages.slice().reverse().find(message => message.role === 'user')?.text
+      : questionForSourceAnswer(activeConversation.messages, answer)
+    showSourcePassage(source, sources, question)
   }
 
-  function moveAutomaticSource(direction: number) {
-    if (!automaticSource) return
-    const source = automaticSource.sources[automaticSource.index + direction]
-    if (!source) return
-    // Choosing another source makes this a manual reading session. Keep the
-    // existing page visible while loading, and leave it open when the answer arrives.
-    sourcePreview.dismiss()
-    void reader.open(source, automaticSource.sources, { inline: true, initial: automaticSource })
+  function openReviewSource(answer: ChatMessage, source: ChatSource, sources: ChatSource[]) {
+    reader.close()
+    setSourceTrayError(null)
+    sourcePreview.select(source, sources, questionForSourceAnswer(activeConversation.messages, answer))
+    setMaterialsOpen(true)
   }
 
   function selectExplanationView(answerId: string, view: AnswerView) {
@@ -3703,16 +3750,18 @@ function ChatScreen({
     setPendingSources(request.retrievedSources ?? [])
     setFocusedAnswerId(answerId)
     setExplanationError(null)
-    setChatError(null)
-    previewFirstSource(progressId, request.retrievedSources ?? [])
+    setChatError(null); setChatFailure(undefined)
+    previewFirstSource(progressId, request.retrievedSources ?? [], request.prompt)
     try {
       let responseDurationMs: number | undefined
       const publish = (reply: EngineChatResponse) => {
         if (requestSequenceRef.current !== requestSequence || !reply.text.trim()) return
         responseDurationMs ??= Math.max(0, Math.round(performance.now() - responseStartedAt))
         sourcePreview.finish(progressId)
-        const variant = { text: reply.text, sources: reply.sources, responseDurationMs,
-          reasoning: reply.reasoning, followUpSuggestions: reply.followUpSuggestions, followUpError: reply.followUpError }
+        const latencyTrace = combineLatencyTrace(progressId, undefined, reply.latencyTrace)
+        const variant = { modelId: request.model.id, text: reply.text, sources: reply.sources, responseDurationMs,
+          reasoning: reply.reasoning, followUpSuggestions: reply.followUpSuggestions, followUpError: reply.followUpError,
+          ...(latencyTrace ? { latencyTrace } : {}) }
         onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
           conversation.id === targetConversationId ? { ...conversation, messages: conversation.messages.map(message =>
             message.id === answerId ? { ...message, explanationView: view,
@@ -3753,9 +3802,45 @@ function ChatScreen({
     }
   }
 
+  // Store the review under the version that was visible when the student requested it.
+  async function verifyAnswer(answerId: string) {
+    if (reviewPending || !window.tokensmith) return
+    const answer = activeConversation.messages.find(message => message.id === answerId)
+    if (!answer) return
+    const choice = reviewModelFor(answer, models, selectedModel, mathReviewer)
+    if (!choice.model) return
+    const request = answerReviewRequest(activeConversation.messages, answerId, choice.model, modelSettingsFor(settings, choice.model.id))
+    if (!request) return
+    const view = displayedAnswerView(answer)
+    const targetConversationId = activeConversation.id
+    const requestId = createId('review')
+    setReviewPending({ answerId, view, requestId })
+    setReviewError(null)
+    try {
+      const reply = await window.tokensmith.reviewAnswer({ ...request, requestId })
+      const review: AnswerReview = { ...reply, sources: request.sources, modelId: choice.model.id,
+        sameModel: choice.sameModel, createdAt: new Date().toISOString() }
+      onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
+        conversation.id === targetConversationId ? { ...conversation, messages: conversation.messages.map(message =>
+          message.id === answerId ? { ...message, answerReviews: { ...message.answerReviews, [view]: review } } : message
+        ) } : conversation
+      ) }))
+    } catch (error) {
+      if (!(error instanceof Error && /abort/i.test(error.name + error.message))) {
+        setReviewError({ answerId, view, text: readableErrorMessage(error, 'Could not verify this answer. The answer is unchanged.') })
+      }
+    } finally {
+      setReviewPending(current => current?.requestId === requestId ? null : current)
+    }
+  }
+
+  function cancelVerifyAnswer() {
+    if (reviewPending) void window.tokensmith?.cancelChatRequest?.(reviewPending.requestId).catch(() => {})
+  }
+
   async function submitPrompt(rawPrompt: string, editMessageId?: string, passage?: ChatSelectedPassage) {
     const prompt = rawPrompt.trim()
-    if (!prompt || catalog.status === 'loading' || (pendingConversationId && !isPreparingFollowUps) || !selectedModel || selectedModel.status !== 'ready' || (editingQuestionId && !editMessageId)) {
+    if (!prompt || (documentScope.length > 0 && !practiceScopeReady) || catalog.status === 'loading' || (pendingConversationId && !isPreparingFollowUps) || !selectedModel || selectedModel.status !== 'ready' || (editingQuestionId && !editMessageId)) {
       return
     }
 
@@ -3784,28 +3869,49 @@ function ChatScreen({
         return {
           ...conversation,
           title: history.length === 0 ? getConversationTitle(prompt) : conversation.title,
+          documentScope: scopeRefs(documentScope),
           messages: editedMessages ?? [...conversation.messages, userMessage],
         }
       })
     }))
     if (!editMessageId) clearDraft()
     setEditingQuestionId(null)
-    setExpandedMessageId(null)
     setFocusedAnswerId(null)
     reader.close()
     setSourceTrayError(null)
-    setChatError(null)
+    setChatError(null); setChatFailure(undefined)
     setPendingConversationId(targetConversationId)
     setPendingSources([])
     const requestSequence = requestSequenceRef.current + 1
     requestSequenceRef.current = requestSequence
-    const activeModelSettings = modelSettingsFor(settings, selectedModel.id)
+    const answerModelId = selectedModel.id
+    const activeModelSettings = modelSettingsFor(settings, answerModelId)
     const searchEmbeddingModels = embeddingModels
     const retrievalSourceLimit = modelAwareRetrievalLimit(settings.maxSources, selectedModel, activeModelSettings)
     let retrievedSources: ChatSource[] | undefined = activeMaterials.length === 0 ? [] : undefined
     let conversationContextMode: ChatMessage['conversationContextMode'] = passage ? 'contextual' : 'standalone'
     let rewrittenRequest: EngineChatRequest | undefined
     let clarificationReply: EngineChatResponse | undefined
+    let clientLatencySpans: LatencySpan[] = []
+    let partialAnswer = ''
+    let previewFrame: number | undefined
+    let answerPublished = false
+
+    function cancelPreviewFrame() {
+      if (previewFrame === undefined) return
+      window.cancelAnimationFrame(previewFrame)
+      previewFrame = undefined
+    }
+
+    function onAnswerDelta(text: string) {
+      if (requestSequenceRef.current !== requestSequence || answerPublished) return
+      partialAnswer += text
+      // Coalesce tokens from the same frame before parsing the Markdown again.
+      previewFrame ??= window.requestAnimationFrame(() => {
+        previewFrame = undefined
+        if (requestSequenceRef.current === requestSequence && !answerPublished) setAnswerPreview(partialAnswer)
+      })
+    }
 
     try {
       if (window.tokensmith && (documentScope.length > 0 || activeConversation.practiceReference)) {
@@ -3827,16 +3933,19 @@ function ChatScreen({
           resolve: (request) => tokensmith.resolveChatQuestion(request),
           search: (query, plan) => {
             const reference = activeConversation.practiceReference
-            if (history.length === 0 && reference && passage?.messageId === reference.questionId) return Promise.resolve(sourcesInScope(reference.sources, documentScope))
+            if (history.length === 0 && reference && passage?.messageId === reference.questionId) {
+              return Promise.resolve({ sources: sourcesInScope(reference.sources, documentScope) })
+            }
             if (requestSequenceRef.current !== requestSequence) throw new Error('Response stopped.')
             setPendingStatusText('searching Library ...')
             const sourceLimit = plan?.route === 'math'
               ? modelAwareRetrievalLimit(settings.maxSources, plan.model, plan.modelSettings)
               : retrievalSourceLimit
             return tokensmith.searchLibrary(query, activeMaterials, sourceLimit,
-              searchEmbeddingModels, settings.application.searchMode, { embeddingGpuEnabled: settings.application.embeddingGpuEnabled, documents: documentScope })
+              searchEmbeddingModels, settings.application.searchMode, { embeddingGpuEnabled: settings.application.embeddingGpuEnabled, documents: documentScope, requestId: progressId })
           }
         })
+        clientLatencySpans = prepared.latencySpans
         conversationContextMode = prepared.resolution.mode
         rewrittenRequest = prepared.request
         retrievedSources = prepared.request?.retrievedSources ?? []
@@ -3852,7 +3961,7 @@ function ChatScreen({
         }
 
         setPendingSources(settings.application.showSources ? retrievedSources : [])
-        previewFirstSource(progressId, retrievedSources ?? [])
+        previewFirstSource(progressId, retrievedSources ?? [], prompt)
         progress.stage(progressId, 'Preparing answer', { inputChars: prompt.length + (retrievedSources ?? []).reduce((n, source) => n + source.excerpt.length, 0), contextual: conversationContextMode === 'contextual' })
         const searchDisplayMs = performance.now() - searchStartedAt
         if (searchDisplayMs < 450) {
@@ -3866,7 +3975,7 @@ function ChatScreen({
         setPendingStatusText(null)
       }
 
-      if (window.tokensmith && activeMaterials.length === 0 && settings.application.advancedMathEnabled) {
+      if (window.tokensmith && documentScope.length === 0 && !activeConversation.practiceReference && settings.application.advancedMathEnabled) {
         setPendingStatusText('Choosing answer model…')
         const resolution = await window.tokensmith.resolveChatQuestion({
           requestId: progressId, prompt, selectedPassage: passage, messages: history, model: selectedModel,
@@ -3898,7 +4007,11 @@ function ChatScreen({
       let answerDurationMs: number | undefined
       function publishAnswer(reply: EngineChatResponse) {
         if (requestSequenceRef.current !== requestSequence) return
+        answerPublished = true
+        cancelPreviewFrame()
+        setAnswerPreview('')
         sourcePreview.finish(progressId)
+        const latencyTrace = combineLatencyTrace(progressId, clientLatencySpans, reply.latencyTrace)
         const assistantMessage: ChatMessage = {
           id: assistantId,
           role: 'assistant',
@@ -3915,13 +4028,15 @@ function ChatScreen({
             retrievalQuery: rewrittenRequest?.retrievalQuery,
             conversationContextMode: conversationContextMode === 'clarify' ? undefined : conversationContextMode,
             referenceExchange: rewrittenRequest?.referenceExchange,
-            modelSettings: activeModelSettings,
-            applicationSettings: settings.application
+            modelSettings: reply.advancedMathUsed ? mathPlan?.modelSettings : activeModelSettings,
+            applicationSettings: settings.application,
+            modelId: reply.advancedMathUsed ? reply.reasoning?.modelId ?? ollamaChatModelId(advancedMathModelName) : answerModelId
           },
           explanationDepth: settings.application.explanationDepthEnabled ? settings.application.explanationDepth : 'standard',
           responseDurationMs: answerDurationMs,
           followUpSuggestions: reply.followUpSuggestions ?? [],
-          followUpError: reply.followUpError
+          followUpError: reply.followUpError,
+          ...(latencyTrace ? { latencyTrace } : {})
         }
 
         onChatStateChange((current) => ({
@@ -3962,7 +4077,7 @@ function ChatScreen({
         } else {
           progress.finish(progressId, 'Answer ready')
         }
-      })
+      }, selectedModel.engine === 'ollama' ? onAnswerDelta : undefined)
 
       if (requestSequenceRef.current !== requestSequence) return
       answerDurationMs ??= Math.max(0, Math.round(performance.now() - responseStartedAt))
@@ -3974,10 +4089,13 @@ function ChatScreen({
         return
       }
 
+      setChatFailure({ modelId: selectedModel.id, ...classifyFailure(error, selectedModel.engine === 'remote' ? 'cloud-chat' : 'local-chat') })
       setChatError(readableErrorMessage(error, 'Chat request failed.'))
     } finally {
+      cancelPreviewFrame()
       sourcePreview.finish(progressId)
       if (requestSequenceRef.current === requestSequence) {
+        setAnswerPreview('')
         foregroundRequestRef.current = null
         setIsPreparingFollowUps(false)
         setPendingConversationId(null)
@@ -3996,57 +4114,15 @@ function ChatScreen({
 
   return (
     <div hidden={!isActive} className={`view-frame study-frame chat-frame ${isSidebarOpen ? 'has-history' : ''} ${materialsOpen ? 'has-materials' : ''}`}>
-      {isSidebarOpen && (
-        <aside className="chat-sidebar" aria-label="Conversation list">
-          <button className="new-chat-button" type="button" onClick={handleNewChat}>
-            <Plus size={17} aria-hidden="true" />
-            <span>New Chat</span>
-          </button>
-          <div className="conversation-groups">
-            <ConversationGroup
-              activeConversationId={activeConversation.id}
-              label="Today"
-              items={conversations.filter((chat) => chat.period === 'Today')}
-              renameDraft={renameDraft}
-              renamingConversationId={renamingConversationId}
-              onCancelRename={handleCancelRenameConversation}
-              onCommitRename={handleCommitRenameConversation}
-              onDelete={handleDeleteConversation}
-              onRenameDraftChange={setRenameDraft}
-              onRenameStart={handleStartRenameConversation}
-              onSelect={handleSelectConversation}
-            />
-            <ConversationGroup
-              activeConversationId={activeConversation.id}
-              label="This week"
-              items={conversations.filter((chat) => chat.period === 'This week')}
-              renameDraft={renameDraft}
-              renamingConversationId={renamingConversationId}
-              onCancelRename={handleCancelRenameConversation}
-              onCommitRename={handleCommitRenameConversation}
-              onDelete={handleDeleteConversation}
-              onRenameDraftChange={setRenameDraft}
-              onRenameStart={handleStartRenameConversation}
-              onSelect={handleSelectConversation}
-            />
-          </div>
-          <div className="chat-sidebar-footer">
-            <button className="view-log-button" type="button" onClick={handleOpenLogCard}>
-              <FileText size={15} aria-hidden="true" />
-              <span>View Log</span>
-            </button>
-            <button className="clear-chats-button" type="button" onClick={handleClearConversations}>
-              <Trash2 size={15} aria-hidden="true" />
-              <span>Clear All Chats</span>
-            </button>
-          </div>
-        </aside>
-      )}
+      {isSidebarOpen && <StudySidebar mode="chat" activeId={activeConversation.id}
+        groups={['Today', 'This week'].map(label => ({ label, items: conversations.filter(chat => chat.period === label) }))}
+        onNew={handleNewChat} onSelect={handleSelectConversation} onRename={handleRenameConversation}
+        onDelete={handleDeleteConversation} onClear={handleClearConversations} onViewLog={onViewLog} />}
 
       <section className="chat-main" aria-label="Study chat">
-        <StudyHeader mode="chat" onModeChange={onModeChange} historyOpen={isSidebarOpen} onHistoryToggle={() => setIsSidebarOpen(value => !value)}
-          materialsOpen={materialsOpen} onMaterialsToggle={() => setMaterialsOpen(value => !value)} count={documentScope.length}>
-          <ChatModelPicker models={models} selectedModel={selectedModel} selectedModelId={activeConversation.modelId} disabled={isPending}
+        <StudyHeader mode="chat" historyOpen={isSidebarOpen} onHistoryToggle={() => setIsSidebarOpen(!isSidebarOpen)}
+          materialsOpen={materialsOpen} onMaterialsToggle={() => setMaterialsOpen(!materialsOpen)} count={documentScope.length}>
+          <ChatModelPicker openRequest={modelPickerRequest} models={models} selectedModel={selectedModel} selectedModelId={activeConversation.modelId} disabled={isPending}
             onSelect={onSelectModel} onConnect={onConnectCloud} onManage={onManageModels} />
           {settings.application.explanationDepthEnabled && <ChatDepthPicker depth={settings.application.explanationDepth} disabled={isPending} onSelect={onExplanationDepthChange} />}
         </StudyHeader>
@@ -4076,32 +4152,84 @@ function ChatScreen({
                   />
                 ) : (
                   <AssistantMessage
-                    expanded={expandedMessageId === message.id}
+                    expanded={materialsOpen && selectedSourceMessage?.id === message.id}
                     key={message.id}
                     message={message}
                     showSources={settings.application.showSources}
                     suggestionsDisabled={Boolean(pendingConversationId) || Boolean(editingQuestionId) || selectedModel?.status !== 'ready'}
+                    simplifyModel={message.advancedMathUsed && selectedModel && !isLocalMathGenerator(selectedModel)
+                      ? selectedModel : undefined}
                     onExplainSimpler={
                       canExplainSimpler(message) && message.explanationView !== 'reasoning'
                         ? () => void improveAnswer(message.id, 'simple')
                         : undefined
                     }
+                    onPractice={message.text.trim() && message.conversationContextMode !== 'clarify' ? () => practiceAnswer(message) : undefined}
+                    practiceDisabled={!canPracticeAnswer(message)}
                     onTryReasoning={canRetryWithReasoning(message, selectedModel)
                       ? () => void improveAnswer(message.id, 'reasoning') : undefined}
                     explanationPending={isPending && pendingExplanationId === message.id}
                     explanationError={explanationError?.answerId === message.id ? explanationError.text : undefined}
                     explanationErrorView={explanationError?.answerId === message.id ? explanationError.view : undefined}
                     onSelectExplanationView={(view) => selectExplanationView(message.id, view)}
-                    onSelectFollowUp={handleUseFollowUpSuggestion}
+                    verify={(() => {
+                      const view = displayedAnswerView(message)
+                      const pending = reviewPending?.answerId === message.id && reviewPending.view === view
+                      const error = reviewError?.answerId === message.id && reviewError.view === view ? reviewError.text : undefined
+                      if (!canVerifyAnswer(message) && !pending && !error) {
+                        return { pending: false, onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources) }
+                      }
+                      const choice = reviewModelFor(message, models, selectedModel, mathReviewer)
+                      return {
+                        model: choice.model, sameModel: choice.sameModel,
+                        onVerify: choice.model && !reviewPending && !pendingConversationId && !editingQuestionId ? () => void verifyAnswer(message.id) : undefined,
+                        disabledReason: choice.unavailableReason ?? (reviewPending ? 'Another answer is being verified.'
+                          : (pendingConversationId || editingQuestionId) ? 'Finish the current chat action first.' : undefined),
+                        pending, error,
+                        onCancel: cancelVerifyAnswer,
+                        onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources)
+                      }
+                    })()}
+                    onSelectFollowUp={handleUseFollowUpSuggestion} onWriteFollowUp={() => composerInputRef.current?.focus()}
+                    onOpenCitation={source => {
+                      setFocusedAnswerId(message.id)
+                      showSourcePassage(source, answerForDisplay(message).sources ?? [],
+                        questionForSourceAnswer(activeConversation.messages, message))
+                    }}
                     onToggleSources={() => {
                       setFocusedAnswerId(message.id)
-                      setExpandedMessageId((current) => (current === message.id ? null : message.id))
+                      sourcePreview.dismiss()
+                      reader.close()
+                      setMaterialsOpen(true)
                     }}
                   />
                 )
               )
             )}
-            {chatError && <div className="chat-error-banner"><p>{chatError}</p>
+            {isPending && answerPreview.trim() && (
+              <article className="message-row" aria-label="Streaming answer" aria-busy="true">
+                <MessageAvatar role="assistant" />
+                <div>
+                  <h3>TokenSmith</h3>
+                  <MessageText text={answerPreview} citationSources={[]} />
+                </div>
+              </article>
+            )}
+            {activeConversation.practiceReference && activeConversation.messages.filter(message => message.role === 'user').length === 1 &&
+              <PracticeChatSuggestions key={activeConversation.id} conversation={activeConversation} model={selectedModel}
+                settings={settings} modelSettings={selectedModelSettings} isActive={isActive}
+                disabled={Boolean(pendingConversationId) || Boolean(editingQuestionId) || (documentScope.length > 0 && !practiceScopeReady)} progress={progress}
+                onUse={handleUseFollowUpSuggestion} onSave={questions => onChatStateChange(current => ({ ...current,
+                  conversations: current.conversations.map(conversation => conversation.id === activeConversation.id
+                    ? { ...conversation, practiceSuggestions: questions } : conversation) }))} />}
+            {chatFailure && <RecoveryNotice failure={chatFailure} actions={{
+              retry: { label: 'Retry answer', run: async () => { const last = [...activeConversation.messages].reverse().find(m => m.role === 'user'); if (last) await submitPrompt(last.text, last.id, last.selectedPassage) } },
+              connect: { label: selectedModel?.engine === 'remote' ? 'Reconnect cloud model' : 'Open Ollama', run: async () => { if (selectedModel?.engine === 'remote') onConnectCloud(selectedModel); else await window.tokensmith?.openOllamaApp() } },
+              'choose-model': { label: 'Choose another model', run: () => openModelPicker(value => value + 1) },
+              edit: { label: 'Edit question', run: () => { const last = [...activeConversation.messages].reverse().find(m => m.role === 'user'); if (last) setEditingQuestionId(last.id) } },
+              library: { label: 'Open Libraries', run: onOpenLibrary }, documents: { label: 'Choose documents', run: () => setMaterialsOpen(true) }
+            }}><p>Your conversation and library documents remain available.</p></RecoveryNotice>}
+            {chatError && !chatFailure && <div className="chat-error-banner"><p>{chatError}</p>
               {selectedModel && isCloudGenerator(selectedModel) && <button className="secondary-action" type="button" onClick={() => onConnectCloud(selectedModel)}>Check cloud connection</button>}
             </div>}
             {selectedModel && isCloudGenerator(selectedModel) && selectedModel.status !== 'ready' &&
@@ -4115,57 +4243,28 @@ function ChatScreen({
             {selectedModel && !isPending && !isCloudGenerator(selectedModel) && selectedModel.status !== 'ready' && (
               <span className="reload-chip"><RefreshCw size={15} aria-hidden="true" />Load - {selectedModelLabel}</span>
             )}
-            <div className="composer">
+            <MessageComposer value={draft} onChange={text => updateDraft({ text })} inputRef={composerInputRef}
+              label="Message" placeholder={selectedPassage ? 'Ask about this...' : composerPlaceholder} submitLabel="Send message" isActive={isActive}
+              disabled={Boolean(editingQuestionId) || !selectedModel}
+              submitDisabled={!draft.trim() || (documentScope.length > 0 && !practiceScopeReady) || catalog.status === 'loading' || Boolean(editingQuestionId) || (Boolean(pendingConversationId) && !isPreparingFollowUps) || !selectedModel || selectedModel.status !== 'ready'}>
               {selectedPassage && <SelectedPassagePreview passage={selectedPassage}
                 disabled={Boolean(editingQuestionId) || Boolean(pendingConversationId)}
                 onRemove={() => { updateDraft({ selectedPassage: undefined }); composerInputRef.current?.focus() }} />}
-              <textarea
-                aria-label="Message"
-                rows={1}
-                disabled={Boolean(editingQuestionId) || (Boolean(pendingConversationId) && !isPreparingFollowUps) || !selectedModel}
-                ref={composerInputRef}
-                onChange={(event) => updateDraft({ text: event.target.value })}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
-                  }
-                }}
-                placeholder={selectedPassage ? 'Ask about this...' : composerPlaceholder}
-                value={draft}
-              />
-              <button
-                className="send-button"
-                disabled={!draft.trim() || catalog.status === 'loading' || Boolean(editingQuestionId) || (Boolean(pendingConversationId) && !isPreparingFollowUps) || !selectedModel || selectedModel.status !== 'ready'}
-                type="submit"
-                aria-label="Send message"
-                title="Send message"
-              >
-                <SendHorizonal size={21} aria-hidden="true" />
-              </button>
-            </div>
+            </MessageComposer>
           </form>
         </div>
       </section>
 
-      <StudyMaterialsPane catalog={catalog} scope={documentScope} open={materialsOpen}
-        disabled={Boolean(pendingConversationId) || Boolean(editingQuestionId)} onChange={changeDocumentScope}
+      <SourceRecovery reader={reader} onLibrary={onOpenLibrary} />
+      {passage ? <SourcePane state={passage} open={materialsOpen} error={reader.error}
+        loading={reader.loading} onMove={direction => { reader.close(); sourcePreview.move(direction) }} onClose={() => { sourcePreview.dismiss(); reader.close(); setMaterialsOpen(false) }}
+        onDocuments={() => { sourcePreview.dismiss(); reader.close() }}
+        onOpenDocument={source => { void reader.open(source, passage.sources) }} /> : <StudyMaterialsPane catalog={catalog} scope={documentScope} open={materialsOpen}
+        collectionExpansion={collectionExpansion} onCollectionExpansionChange={onCollectionExpansionChange}
+        disabled={Boolean(editingQuestionId)} onChange={changeDocumentScope}
         onClose={() => setMaterialsOpen(false)} onManage={onOpenLibrary}>
-        {selectedSources.length > 0 && <SourceTray sources={selectedSources} error={reader.error || sourceTrayError} onOpenSource={handleOpenSource} />}
-      </StudyMaterialsPane>
-      {isLogCardOpen && (
-        <TokenSmithLogCard
-          entries={logEntries}
-          error={logError}
-          logFile={logFile}
-          status={logStatus}
-          onClose={() => setIsLogCardOpen(false)}
-          onRefresh={refreshLogFile}
-        />
-      )}
-      {isActive && automaticSource && <SourceDocumentReader state={automaticSource} onClose={sourcePreview.dismiss}
-        navigation={{ index: automaticSource.index, count: automaticSource.sources.length,
-          onPrevious: () => moveAutomaticSource(-1), onNext: () => moveAutomaticSource(1) }} />}
+        {selectedSources.length > 0 && <SourceTray sources={selectedSources} open={materialsOpen} error={reader.error || sourceTrayError} onOpenSource={handleOpenSource} />}
+      </StudyMaterialsPane>}
       {isActive && reader.state && <SourceDocumentReader state={reader.state} navigation={reader.navigation} onClose={reader.close} />}
     </div>
   )
@@ -4274,7 +4373,7 @@ function LogEntryBody({ entry }: { entry: ParsedLogEntry }) {
       {systemPrompt && <LogTextPanel title="System Prompt" text={systemPrompt} tone="system" />}
       {modelMessages.length > 0 && <LogMessages messages={modelMessages} />}
       {sources.length > 0 && <LogSources sources={sources} />}
-      {materials.length > 0 && <LogObjectList title="Materials" items={materials} />}
+      {materials.length > 0 && <LogObjectList title="Library documents" items={materials} />}
       {embeddingModels.length > 0 && <LogObjectList title="Embedding Models" items={embeddingModels} />}
 
       <details className="log-raw-details">
@@ -4381,102 +4480,6 @@ function LogObjectList({ items, title }: { items: Record<string, unknown>[]; tit
   )
 }
 
-function ConversationGroup({
-  activeConversationId,
-  label,
-  items,
-  renameDraft,
-  renamingConversationId,
-  onCancelRename,
-  onCommitRename,
-  onDelete,
-  onRenameDraftChange,
-  onRenameStart,
-  onSelect,
-}: {
-  activeConversationId: string
-  label: string
-  items: Conversation[]
-  renameDraft: string
-  renamingConversationId: string | null
-  onCancelRename: () => void
-  onCommitRename: () => void
-  onDelete: (id: string) => void
-  onRenameDraftChange: (value: string) => void
-  onRenameStart: (id: string) => void
-  onSelect: (id: string) => void
-}) {
-  if (items.length === 0) {
-    return null
-  }
-
-  return (
-    <section className="conversation-group" aria-label={label}>
-      <h2>{label}</h2>
-      <div className="conversation-list">
-        {items.map((item) => {
-          const isSelected = item.id === activeConversationId
-          const isRenaming = item.id === renamingConversationId
-
-          return (
-            <div className={`conversation-item ${isSelected ? 'is-selected' : ''}`} key={item.id}>
-              {isRenaming ? (
-                <form
-                  className="conversation-rename-form"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    onCommitRename()
-                  }}
-                >
-                  <input
-                    aria-label="Chat name"
-                    autoFocus
-                    value={renameDraft}
-                    onBlur={onCommitRename}
-                    onChange={(event) => onRenameDraftChange(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.preventDefault()
-                        onCancelRename()
-                      }
-                    }}
-                  />
-                </form>
-              ) : (
-                <button className="conversation-select" type="button" onClick={() => onSelect(item.id)}>
-                  <span>{item.title}</span>
-                </button>
-              )}
-              {isSelected && !isRenaming && (
-                <div className="conversation-actions" aria-label={`${item.title} actions`}>
-                  <button
-                    className="conversation-action"
-                    type="button"
-                    aria-label={`Rename ${item.title}`}
-                    title="Rename chat"
-                    onClick={() => onRenameStart(item.id)}
-                  >
-                    <Pencil size={17} aria-hidden="true" />
-                  </button>
-                  <button
-                    className="conversation-action"
-                    type="button"
-                    aria-label={`Delete ${item.title}`}
-                    title="Delete chat"
-                    onClick={() => onDelete(item.id)}
-                  >
-                    <Trash2 size={18} aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </section>
-  )
-}
-
 function contextModeLabel(mode?: ChatMessage['conversationContextMode']): string | undefined {
   if (mode === 'clarify') {
     return 'Clarification'
@@ -4512,7 +4515,7 @@ function UserMessage({ message, editing, editDisabled, laterQuestions, onCopy, o
 
   return (
     <article className="message-row" data-question-id={message.id} tabIndex={-1} aria-label="Your question">
-      <CircleUserRound className="message-avatar user" size={26} aria-hidden="true" />
+      <MessageAvatar role="user" />
       <div>
         <h3>
           You
@@ -4542,26 +4545,38 @@ function AssistantMessage({
   showSources,
   suggestionsDisabled,
   onExplainSimpler,
+  simplifyModel,
+  onPractice,
+  practiceDisabled,
   onTryReasoning,
   explanationPending,
   explanationError,
   explanationErrorView,
   onSelectExplanationView,
   onSelectFollowUp,
-  onToggleSources
+  onWriteFollowUp,
+  onToggleSources,
+  verify,
+  onOpenCitation
 }: {
   expanded: boolean
   message: ChatMessage
   showSources: boolean
   suggestionsDisabled: boolean
   onExplainSimpler?: () => void
+  simplifyModel?: LocalModel
+  onPractice?: () => void
+  practiceDisabled: boolean
   onTryReasoning?: () => void
   explanationPending: boolean
   explanationError?: string
   explanationErrorView?: AnswerView
   onSelectExplanationView: (view: AnswerView) => void
+  onWriteFollowUp: () => void
   onSelectFollowUp: (suggestion: string) => void
   onToggleSources: () => void
+  verify?: AnswerVerifyControls
+  onOpenCitation: (source: ChatSource) => void
 }) {
   const displayed = answerForDisplay(message)
   const sources = showSources ? displayed.sources ?? [] : []
@@ -4572,22 +4587,23 @@ function AssistantMessage({
 
   return (
     <article className="message-row">
-      <img className="message-avatar assistant assistant-mark" src={tokensmithAssistantMark} alt="" aria-hidden="true" />
+      <MessageAvatar role="assistant" />
       <div>
         <h3>
           TokenSmith
         </h3>
-        {(modeLabel || durationLabel || message.advancedMathUsed || displayed.reasoning?.used) && (
+        {(modeLabel || durationLabel || (message.advancedMathUsed && displayed === message) || displayed.reasoning?.used) && (
           <div className="message-meta-labels" aria-label="Response details">
             {modeLabel && <span>{modeLabel}</span>}
-            {message.advancedMathUsed && <span title={message.answerModelName}>Advanced Math</span>}
+            {message.advancedMathUsed && displayed === message && <span title={message.answerModelName}>Advanced Math</span>}
             {durationLabel && <span>{durationLabel}</span>}
             {displayed.reasoning?.used && <span>Reasoning used</span>}
           </div>
         )}
         <AnswerExplanation message={message} pending={explanationPending} error={explanationError}
-          errorView={explanationErrorView} disabled={suggestionsDisabled} onSimplify={onExplainSimpler}
-          onReasoning={onTryReasoning} onSelectView={onSelectExplanationView} />
+          errorView={explanationErrorView} disabled={suggestionsDisabled} onSimplify={onExplainSimpler} simplifyModel={simplifyModel}
+          onReasoning={onTryReasoning} onPractice={onPractice} practiceDisabled={practiceDisabled}
+          onSelectView={onSelectExplanationView} verify={verify} onOpenCitation={showSources ? onOpenCitation : undefined} />
         {suggestions.length > 0 && (
           <section className="follow-up-section" aria-label="Suggested follow-up questions">
             <div className="follow-up-title">
@@ -4610,7 +4626,7 @@ function AssistantMessage({
             </div>
           </section>
         )}
-        {suggestionOwner.followUpError && <p className="follow-up-error">{suggestionOwner.followUpError}</p>}
+        {suggestionOwner.followUpError && <p className="follow-up-error">{suggestionOwner.followUpError} <button type="button" disabled={suggestionsDisabled} onClick={onWriteFollowUp}>Write a follow-up question</button></p>}
         {sources.length > 0 && (
           <>
             <button
@@ -4625,21 +4641,7 @@ function AssistantMessage({
               </span>
               <ChevronDown size={14} aria-hidden="true" />
             </button>
-            {expanded && (
-              <div className="source-list">
-                {sources.map((source) => (
-                  <div className="source-card" key={`${source.title}-${source.locator}`}>
-                    <strong>{source.title}</strong>
-                    <span>{source.locator}</span>
-                    {isMarkdownSource(source) ? (
-                      <pre>{sourceDisplayText(source)}</pre>
-                    ) : (
-                      <p>{source.excerpt}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+
           </>
         )}
       </div>
@@ -4647,110 +4649,8 @@ function AssistantMessage({
   )
 }
 
-function SourceTray({
-  error,
-  sources,
-  onOpenSource
-}: {
-  error: string | null
-  sources: ChatSource[]
-  onOpenSource: (source: ChatSource) => void
-}) {
-  const [thumbnails, setThumbnails] = useState<SourceThumbnailState>({})
 
-  useEffect(() => {
-    let canceled = false
-
-    setThumbnails({})
-
-    const bridge = window.tokensmith
-    if (!bridge?.getPdfThumbnailForSource) {
-      return () => {
-        canceled = true
-      }
-    }
-
-    sources.forEach((source, index) => {
-      if (!isPdfSource(source)) {
-        return
-      }
-
-      const key = sourceTrayKey(source, index)
-      void bridge
-        .getPdfThumbnailForSource(source)
-        .then((thumbnail) => {
-          if (canceled) {
-            return
-          }
-          setThumbnails((current) => ({ ...current, [key]: thumbnail }))
-        })
-        .catch(() => {
-          // Thumbnail rendering is best-effort; the source card still opens the PDF.
-        })
-    })
-
-    return () => {
-      canceled = true
-    }
-  }, [sources])
-
-  if (sources.length === 0) {
-    return null
-  }
-
-  return (
-    <section className="source-tray" aria-label="Top answer sources">
-      <div className="source-tray-header">
-        <BookOpen size={15} aria-hidden="true" />
-        <span>Top sources</span>
-      </div>
-      <div className="source-tray-list">
-        {sources.map((source, index) => {
-          const canOpen = canOpenSource(source)
-          const pageLabel = sourcePageLabel(source)
-          const sourceKey = sourceTrayKey(source, index)
-          const thumbnail = thumbnails[sourceKey]
-          const sourceContextLabel = [source.collectionName, source.sectionHeader].filter(Boolean).join(' · ')
-          const sourceTypeLabel = sourceFileTypeLabel(source)
-
-          return (
-            <button
-              className={`source-tray-card ${canOpen ? '' : 'is-text-only'}`}
-              disabled={!canOpen}
-              key={sourceKey}
-              type="button"
-              onClick={() => onOpenSource(source)}
-            >
-              <span className="source-media" aria-hidden="true">
-                <span className={`source-thumbnail ${thumbnail ? 'has-image' : ''}`}>
-                  {thumbnail ? (
-                    <img src={thumbnail.dataUrl} alt="" />
-                  ) : (
-                    <>
-                      <FileText size={17} />
-                      <strong>{sourceTypeLabel}</strong>
-                    </>
-                  )}
-                </span>
-              </span>
-              <span className="source-tray-copy">
-                <strong>{sourceDocumentTitle(source)}</strong>
-                {sourceContextLabel && <small>{sourceContextLabel}</small>}
-                <span>{source.excerpt}</span>
-              </span>
-              <span className="source-card-badges">
-                <small className="source-page-label">{pageLabel}</small>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-      {error && <p className="source-tray-error">{error}</p>}
-    </section>
-  )
-}
-
-function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { viewer: PdfViewerState; onClose: () => void; automatic?: boolean; navigation?: SourceNavigationProps }) {
+function PdfSourceViewer({ viewer, onClose, navigation }: { viewer: PdfViewerState; onClose: () => void; navigation?: SourceNavigationProps }) {
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null)
   const [currentPage, setCurrentPage] = useState(viewer.page ?? 1)
   const [renderedPage, setRenderedPage] = useState<PdfRenderedPage | null>(null)
@@ -4909,7 +4809,7 @@ function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { v
   }, [pdfDocument])
 
   return (
-    <div className="pdf-viewer-backdrop" role="dialog" aria-modal={!automatic} aria-label="Source PDF viewer" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose() } }}>
+    <div className="pdf-viewer-backdrop" role="dialog" aria-modal="true" aria-label="Source PDF viewer" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose() } }}>
       <section className="pdf-viewer-panel">
         <header className="pdf-viewer-header">
           <div>
@@ -4917,7 +4817,7 @@ function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { v
             <span>Page {currentPage}{pdfDocument ? ` of ${pdfDocument.numPages}` : ''}</span>
           </div>
           <SourceNavigation navigation={navigation} />
-          <button className="icon-button subtle" type="button" aria-label="Close PDF viewer" autoFocus={automatic} onClick={onClose}>
+          <button className="icon-button subtle" type="button" aria-label="Close PDF viewer" autoFocus onClick={onClose}>
             <X size={18} aria-hidden="true" />
           </button>
         </header>
@@ -4952,7 +4852,7 @@ function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { v
             disabled={isSearching || searchMatches.length === 0}
             onClick={() => goToSearchMatch(-1)}
           >
-            Previous
+            Previous match
           </button>
           <button
             className="pdf-viewer-search-button"
@@ -4960,14 +4860,18 @@ function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { v
             disabled={isSearching || searchMatches.length === 0}
             onClick={() => goToSearchMatch(1)}
           >
-            Next
+            Next match
           </button>
+          <button className="pdf-viewer-search-button" type="button" disabled={!pdfDocument}
+            onClick={() => pdfDocument && setCurrentPage(clampPage(viewer.page ?? 1, pdfDocument.numPages))}>Back to cited page</button>
+          <div className="pdf-viewer-page-navigation" role="group" aria-label="PDF pages">
           <button className="pdf-viewer-search-button" type="button" disabled={!pdfDocument || currentPage <= 1} onClick={() => goToPage(-1)}>
             Prev page
           </button>
           <button className="pdf-viewer-search-button" type="button" disabled={!pdfDocument || currentPage >= pdfDocument.numPages} onClick={() => goToPage(1)}>
             Next page
           </button>
+          </div>
         </form>
         <div className="pdf-js-stage">
           {loadError && <p className="pdf-viewer-error">{loadError}</p>}
@@ -4975,7 +4879,7 @@ function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { v
           {renderedPage && (
             <div
               className="pdf-js-page"
-              style={{ width: renderedPage.width, height: renderedPage.height }}
+              style={{ width: renderedPage.width, maxWidth: '100%', aspectRatio: `${renderedPage.width} / ${renderedPage.height}` }}
             >
               <img src={renderedPage.imageDataUrl} alt={`${viewer.title} page ${renderedPage.pageNumber}`} />
               {renderedPage.textItems.map((item) => {
@@ -4993,10 +4897,10 @@ function PdfSourceViewer({ viewer, onClose, automatic = false, navigation }: { v
                     key={item.index}
                     className={`pdf-page-highlight${isActive ? ' is-active' : ''}`}
                     style={{
-                      left: item.left,
-                      top: item.top,
-                      width: item.width,
-                      height: item.height
+                      left: `${item.left / renderedPage.width * 100}%`,
+                      top: `${item.top / renderedPage.height * 100}%`,
+                      width: `${item.width / renderedPage.width * 100}%`,
+                      height: `${item.height / renderedPage.height * 100}%`
                     }}
                     title={item.text}
                   />
@@ -5191,11 +5095,14 @@ function createIndexingCollection(
   }
 }
 
-function LibraryScreen(props: Omit<React.ComponentProps<typeof LibraryWorkspace>, 'onOpenSource'>) {
+function LibraryScreen(props: Omit<React.ComponentProps<typeof CollectionLibrary>, 'onOpenSource'>) {
+  const [libraryListRequest, showLibraryList] = useState(0)
   const reader = useSourceReader(readSourceDocument)
+  useEffect(() => { reader.close() }, [props.collections.filter(c => c.loaded).map(c => c.id).join('|')])
   return <>
-    <LibraryWorkspace {...props} onOpenSource={(source, sources) => { void reader.open(source, sources) }} />
-    {reader.error && !reader.state && <p className="inline-error" role="alert">{reader.error}</p>}
+    <CollectionLibrary key={libraryListRequest} {...props} onOpenSource={(source, sources) => { void reader.open(source, sources) }} />
+    <SourceRecovery reader={reader} onLibrary={() => { reader.close(); showLibraryList(value => value + 1) }} />
+    {reader.error && !reader.failure && !reader.state && <p className="inline-error" role="alert">{reader.error}</p>}
     {reader.state && <SourceDocumentReader state={reader.state} navigation={reader.navigation} onClose={reader.close} />}
   </>
 }
@@ -5412,35 +5319,8 @@ function ModelsScreen({
   onConnectCloud: (model?: LocalModel) => void
   onOllamaStatusChange: (status: OllamaStatus | null) => void
 }) {
-  type RemoteProviderDraft = {
-    apiKey: string
-    baseUrl: string
-    role: LocalModelRole
-    modelName: string
-    models: string[]
-    isLoading: boolean
-    error?: string
-  }
-
-  const [mode, setMode] = useState<'installed' | 'explore'>('installed')
+  const [mode, setMode] = useState<'installed' | 'explore'>(models.length === 0 ? 'explore' : 'installed')
   const [exploreTab, setExploreTab] = useState<'ollama' | 'remote'>('ollama')
-  const [remoteDrafts, setRemoteDrafts] = useState<Record<RemoteProviderId, RemoteProviderDraft>>(() =>
-    remoteProviderCatalog.reduce(
-      (drafts, provider) => {
-        drafts[provider.id] = {
-          apiKey: '',
-          baseUrl: provider.baseUrl ?? '',
-          role: 'embedder',
-          modelName: '',
-          models: [],
-          isLoading: false
-        }
-
-        return drafts
-      },
-      {} as Record<RemoteProviderId, RemoteProviderDraft>
-    )
-  )
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null)
   const [ollamaStatusState, setOllamaStatusState] = useState<'idle' | 'checking' | 'error'>('idle')
   const [ollamaError, setOllamaError] = useState<string | null>(null)
@@ -5464,9 +5344,16 @@ function ModelsScreen({
   )
 
   useEffect(() => {
-    if (!window.tokensmith?.getOllamaStatus) {
-      return
+    if (models.length === 0) {
+      setMode('explore')
+      setExploreTab('ollama')
     }
+  }, [models.length])
+
+  useEffect(() => {
+    const shouldRefreshOllamaStatus = (mode === 'explore' && exploreTab === 'ollama') ||
+      (mode === 'installed' && !isMacAppStore()) || models.some(model => model.engine === 'ollama')
+    if (!shouldRefreshOllamaStatus || !window.tokensmith?.getOllamaStatus) return
 
     let cancelled = false
     setOllamaStatusState('checking')
@@ -5615,90 +5502,6 @@ function ModelsScreen({
     }
   }
 
-  function updateRemoteDraft(providerId: RemoteProviderId, draft: Partial<(typeof remoteDrafts)[RemoteProviderId]>) {
-    setRemoteDrafts((current) => ({
-      ...current,
-      [providerId]: {
-        ...current[providerId],
-        ...draft
-      }
-    }))
-  }
-
-  async function loadRemoteProviderModels(provider: RemoteProviderCatalogItem) {
-    const draft = remoteDrafts[provider.id]
-    const baseUrl = draft.baseUrl.trim()
-    const apiKey = draft.apiKey.trim()
-
-    if (!window.tokensmith || !apiKey || !baseUrl) {
-      return
-    }
-
-    updateRemoteDraft(provider.id, { isLoading: true, error: undefined })
-
-    try {
-      const visibleModels = await window.tokensmith.listRemoteProviderModels(apiKey, baseUrl, draft.role)
-
-      updateRemoteDraft(provider.id, {
-        isLoading: false,
-        models: visibleModels,
-        modelName: draft.modelName || visibleModels[0] || '',
-        error:
-          visibleModels.length === 0
-            ? `No compatible ${draft.role === 'embedder' ? 'embedding' : 'chat'} models were returned by this provider.`
-            : undefined
-      })
-    } catch (error) {
-      updateRemoteDraft(provider.id, {
-        isLoading: false,
-        models: [],
-        error: error instanceof Error ? error.message : 'Could not load provider models.'
-      })
-    }
-  }
-
-  function installRemoteProviderModel(provider: RemoteProviderCatalogItem) {
-    const draft = remoteDrafts[provider.id]
-    const apiKey = draft.apiKey.trim()
-    const baseUrl = draft.baseUrl.trim()
-    const remoteModelName = draft.modelName.trim()
-
-    if (!apiKey || !baseUrl || !remoteModelName) {
-      updateRemoteDraft(provider.id, { error: 'API key, base URL, and model name are required.' })
-      return
-    }
-
-    const isEmbedder = draft.role === 'embedder'
-    const model: LocalModel = {
-      id: createId('model'),
-      name: provider.isCustom ? remoteModelName : `${provider.name} ${remoteModelName}`,
-      engine: 'remote',
-      role: draft.role,
-      status: 'ready',
-      source: 'remote',
-      providerId: provider.id,
-      providerName: provider.name,
-      baseUrl,
-      apiKey,
-      remoteModelName,
-      type: isEmbedder ? 'OpenAI-compatible embeddings' : 'OpenAI-compatible chat',
-      description: [
-        `${provider.name} remote ${isEmbedder ? 'embedding' : 'chat'} model`,
-        isEmbedder
-          ? 'Uses an OpenAI-compatible embeddings endpoint'
-          : 'Uses an OpenAI-compatible chat completions endpoint',
-        isEmbedder
-          ? 'Builds collection vectors and embeds questions for retrieval'
-          : 'Uses TokenSmith retrieval before sending source-backed prompts',
-        'API key is kept for this app session and redacted from saved state'
-      ],
-      addedAt: new Date().toISOString()
-    }
-
-    onAddModel(model)
-    setMode('installed')
-  }
-
   function modelStats(model: LocalModel, roleLabel?: string) {
     if (model.engine === 'ollama') {
       const isOllamaEmbedder = modelCanEmbed(model) && !modelCanGenerate(model)
@@ -5838,7 +5641,7 @@ function ModelsScreen({
 
   const modelExploreTabs: Array<{ id: 'ollama' | 'remote'; label: string }> = [
     { id: 'ollama', label: 'Ollama' },
-    { id: 'remote', label: 'Providers' }
+    { id: 'remote', label: 'Cloud Model Provider' }
   ]
 
   function renderActionBox(model?: LocalModel) {
@@ -5847,6 +5650,10 @@ function ModelsScreen({
     const isSelected = model?.id === (isEmbedderOnly ? selectedEmbeddingModelId : selectedModelId)
     const progress = model?.download
     const isOllama = model?.engine === 'ollama'
+
+    if (isMacAppStore() && isOllama && model?.status !== 'ready') {
+      return <aside className="model-action-box"><small>Reconnect this model through your Ollama server.</small><button className="model-action-button" type="button" onClick={() => handleRemoveModel(model!)}>Disconnect</button></aside>
+    }
 
     if (model?.status === 'downloading' && filename && isOllama) {
       return (
@@ -5876,7 +5683,7 @@ function ModelsScreen({
           {model && canRemoveModel(model) && (
             <button className="model-action-button is-danger" type="button" onClick={() => handleRemoveModel(model)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Remove</span>
+              <span>{isMacAppStore() && isOllama ? 'Disconnect' : 'Remove'}</span>
             </button>
           )}
           {renderDownloadProgress(progress)}
@@ -5902,7 +5709,7 @@ function ModelsScreen({
           {canRemoveModel(model) && (
             <button className="model-action-button is-danger" type="button" onClick={() => handleRemoveModel(model)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Remove</span>
+              <span>{isMacAppStore() && isOllama ? 'Disconnect' : 'Remove'}</span>
             </button>
           )}
           <small>
@@ -5915,7 +5722,7 @@ function ModelsScreen({
                   ? 'Used for PDF search'
                   : 'Used for local chat answers'
               : isEmbedderOnly
-                ? 'Used for collection and question embeddings'
+                ? 'Used for document and question embeddings'
                 : runtimeDetail}
           </small>
         </aside>
@@ -5933,12 +5740,14 @@ function ModelsScreen({
   }
 
   function renderInstalledModelCard(model: LocalModel) {
-    if (isCloudGenerator(model)) {
+    if (model.engine === 'remote') {
+      const isEmbedder = modelRole(model) === 'embedder'
+      const selected = isEmbedder ? model.id === selectedEmbeddingModelId : model.id === selectedModelId
       return <section className="cloud-generator-entry" key={model.id}>
-        <div><h2>{model.remoteModelName || model.name}</h2><p>{model.providerName || 'Online'} · {model.status === 'ready' ? 'Ready' : 'API key required'}</p></div>
+        <div><h2>{model.remoteModelName || model.name}</h2><p>{model.providerName || 'Cloud'} · {isEmbedder ? 'Embedding model' : 'Chat model'} · {model.status === 'ready' ? 'Connected' : 'Reconnect required'}</p></div>
         <div className="model-header-actions">
-          {model.status === 'ready' && <button type="button" className="secondary-action" disabled={modelSelectionLocked || model.id === selectedModelId} onClick={() => onSelectModel(model.id)}>{model.id === selectedModelId ? 'Selected' : 'Use model'}</button>}
-          <button type="button" className="secondary-action" onClick={() => onConnectCloud(model)}>{model.status === 'ready' ? 'API key settings' : 'Enter API key'}</button>
+          {model.status === 'ready' && <button type="button" className="secondary-action" disabled={selected || (!isEmbedder && modelSelectionLocked)} onClick={() => isEmbedder ? onSelectEmbeddingModel(model.id) : onSelectModel(model.id)}>{selected ? 'Selected' : isEmbedder ? 'Use for search' : 'Use in chat'}</button>}
+          <button type="button" className="secondary-action" onClick={() => onConnectCloud(model)}>{model.status === 'ready' ? 'Connection settings' : 'Reconnect'}</button>
           <button type="button" className="icon-button" aria-label={`Remove ${model.remoteModelName || model.name}`} onClick={() => handleRemoveModel(model)}><Trash2 size={16} /></button>
         </div>
       </section>
@@ -5987,116 +5796,8 @@ function ModelsScreen({
     )
   }
 
-  function isDedicatedMathModel(model: LocalModel) {
-    return model.engine === 'ollama' && modelCanGenerate(model) &&
-      model.ollamaModelName?.toLowerCase() === advancedMathModelName &&
-      (model.ollamaBaseUrl ?? defaultOllamaBaseUrl).replace(/\/+$/, '') === defaultOllamaBaseUrl
-  }
-
-  const installedModels = models.filter((model) => !isDedicatedMathModel(model) &&
-    (isCloudGenerator(model) || (model.status !== 'needsRuntime' && model.status !== 'missing')))
-
-  function renderRemoteProviderCard(provider: RemoteProviderCatalogItem) {
-    const draft = remoteDrafts[provider.id]
-    const canInstall = Boolean(draft.apiKey.trim() && draft.baseUrl.trim() && draft.modelName.trim())
-    const modelListId = `remote-models-${provider.id}`
-
-    return (
-      <section className="remote-provider-card" key={provider.id}>
-        <div className="remote-provider-main">
-          <div className="remote-provider-heading">
-            <img className="remote-provider-logo" src={remoteProviderLogoSources[provider.id]} alt={`${provider.name} logo`} />
-            <h2>{provider.name}</h2>
-          </div>
-          <p>{provider.description}</p>
-          {provider.apiKeyUrl && (
-            <a href={provider.apiKeyUrl} rel="noreferrer" target="_blank">
-              Get your API key
-            </a>
-          )}
-        </div>
-
-        <div className="remote-provider-form">
-          <label>
-            <span>API Key</span>
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="enter API key"
-              value={draft.apiKey}
-              onChange={(event) => updateRemoteDraft(provider.id, { apiKey: event.target.value, error: undefined })}
-            />
-          </label>
-
-          {provider.isCustom && (
-            <label>
-              <span>Base URL</span>
-              <input
-                type="url"
-                placeholder="https://host.example/v1"
-                value={draft.baseUrl}
-                onChange={(event) => updateRemoteDraft(provider.id, { baseUrl: event.target.value, error: undefined })}
-              />
-            </label>
-          )}
-
-          <label>
-            <span>Model Type</span>
-            <select
-              value={draft.role}
-              onChange={(event) => {
-                const role = event.target.value as LocalModelRole
-                updateRemoteDraft(provider.id, { role, modelName: '', models: [], error: undefined })
-              }}
-            >
-              <option value="embedder">Embedder Model</option>
-            </select>
-          </label>
-
-          <label>
-            <span>Model Name</span>
-            <input
-              list={provider.isCustom ? undefined : modelListId}
-              placeholder={provider.isCustom ? 'enter model name' : 'load models or enter model name'}
-              value={draft.modelName}
-              onChange={(event) => updateRemoteDraft(provider.id, { modelName: event.target.value, error: undefined })}
-            />
-            {!provider.isCustom && (
-              <datalist id={modelListId}>
-                {draft.models.map((modelName) => (
-                  <option key={modelName} value={modelName} />
-                ))}
-              </datalist>
-            )}
-          </label>
-
-          {!provider.isCustom && (
-            <button
-              className="model-action-button"
-              type="button"
-              disabled={!draft.apiKey.trim() || draft.isLoading}
-              onClick={() => loadRemoteProviderModels(provider)}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              <span>{draft.isLoading ? 'Loading...' : 'Load Models'}</span>
-            </button>
-          )}
-
-          <button
-            className="model-action-button is-download"
-            type="button"
-            disabled={!canInstall}
-            onClick={() => installRemoteProviderModel(provider)}
-          >
-            <Plus size={16} aria-hidden="true" />
-            <span>Install</span>
-          </button>
-
-          {draft.error && <small className="model-download-error">{draft.error}</small>}
-        </div>
-      </section>
-    )
-  }
+  const installedModels = models.filter(model => (isMacAppStore() || !isLocalMathGenerator(model)) &&
+    (model.engine === 'remote' || (model.status !== 'needsRuntime' && model.status !== 'missing')))
 
   function renderOllamaModelAction(model: LocalModel, isInstalledInOllama: boolean) {
     const isEmbedderOnly = modelCanEmbed(model) && !modelCanGenerate(model)
@@ -6208,6 +5909,21 @@ function ModelsScreen({
   }
 
   function renderOllamaExplore() {
+    if (isMacAppStore()) {
+      return <>
+        <p className="model-explore-copy">Ollama is optional. Connect to models on your running local Ollama server. Manage the server and its models outside TokenSmith.</p>
+        <button className="model-action-button" type="button" onClick={refreshOllamaModels} disabled={ollamaStatusState === 'checking'}>Refresh Ollama</button>
+        {!ollamaStatus?.running && <p className="model-explore-copy">No Ollama connection. You can use cloud models instead.</p>}
+        {ollamaError && <p className="inline-error">{ollamaError}</p>}
+        <label>Use Ollama models for <select aria-label="Ollama model type" value={ollamaDraftRole}
+          onChange={event => handleOllamaDraftRoleChange(event.target.value as LocalModelRole)}>
+          <option value="generator">Chat</option><option value="embedder">Embeddings</option>
+        </select></label>
+        <div className="model-list">{(ollamaStatus?.models ?? []).map(modelInfo => renderOllamaModelCard({
+          modelInfo, modelName: modelInfo.name, role: ollamaDraftRole
+        }))}</div>
+      </>
+    }
     const modelCards = [
       {
         modelName: recommendedOllamaEmbeddingModel,
@@ -6352,7 +6068,7 @@ function ModelsScreen({
 
   function renderMathModel() {
     const installed = advancedMathModelInstalled(ollamaStatus)
-    const existingModel = models.find(isDedicatedMathModel)
+    const existingModel = models.find(isLocalMathGenerator)
     const model = withOllamaInfo(existingModel ?? createOllamaChatModel(advancedMathModelName, defaultOllamaBaseUrl,
       ollamaInfoForModel(advancedMathModelName), installed ? 'ready' : 'missing'), ollamaInfoForModel(advancedMathModelName))
     const downloading = model.status === 'downloading'
@@ -6423,13 +6139,7 @@ function ModelsScreen({
 
         {exploreTab === 'remote' && (
           <>
-            <p className="model-explore-copy">
-              Connect a cloud service for chat answers. Your PDF search model is managed separately.
-            </p>
-            <div className="cloud-generator-entry"><div><h2>Cloud chat models</h2><p>Connect once, choose a model, and get back to studying.</p></div><button type="button" className="primary-action" onClick={() => onConnectCloud()}>Connect a cloud model</button></div>
-            <details className="cloud-generator-advanced"><summary>Advanced: remote embedding models</summary><div className="remote-provider-grid">
-              {remoteProviderCatalog.map((provider) => renderRemoteProviderCard(provider))}
-            </div></details>
+            <div className="cloud-generator-entry"><div><h2>Cloud Model Provider</h2></div><button type="button" className="primary-action" onClick={() => onConnectCloud()}>Connect Cloud Model Provider</button></div>
           </>
         )}
 
@@ -6443,7 +6153,7 @@ function ModelsScreen({
         <div>
           <p className="section-kicker">Models</p>
           <h1>Your models</h1>
-          <p>Chat models answer everyday questions. Math models handle multi-step calculations. Embedder models prepare and search your documents.</p>
+          <p>Chat models answer questions. Embedder models build and search document vectors.</p>
         </div>
         <div className="model-header-actions">
           <button className="primary-action" type="button" onClick={() => onConnectCloud()}><Plus size={18} /><span>Connect cloud model</span></button>
@@ -6455,14 +6165,14 @@ function ModelsScreen({
       </header>
 
       <div className="model-list">
-        {renderMathModel()}
+        {!isMacAppStore() && renderMathModel()}
         {installedModels.map((model) => renderInstalledModelCard(model))}
       </div>
 
       {installedModels.length === 0 && !advancedMathModelInstalled(ollamaStatus) && (
         <div className="model-empty-state">
           <h2>No Models Installed</h2>
-          <p>Add a chat model for everyday answers and an embedder model for document search. The math model is optional.</p>
+          <p>Add or connect a chat model for answers and an embedder model for Library search.</p>
         </div>
       )}
     </div>
@@ -6635,6 +6345,14 @@ function SettingsScreen({
                   onChange={(showSources) => updateApplicationSettings({ showSources })}
                 />
               </SettingsRow>
+              <SettingsRow label="Automatically advance in Practice" description="Prepare the next question 5 seconds after you answer. Turn this off to move on at your own pace.">
+                <CheckboxField ariaLabel="Automatically advance in Practice" checked={settings.application.practiceAutoAdvance}
+                  onChange={practiceAutoAdvance => updateApplicationSettings({ practiceAutoAdvance })} />
+              </SettingsRow>
+              <SettingsRow label="Read while waiting" description="Show a source passage beside Chat or Practice while a response is being prepared. Reading sources does not count as help or prevent mastery updates.">
+                <CheckboxField ariaLabel="Read while waiting" checked={settings.application.readWhileWaiting}
+                  onChange={readWhileWaiting => updateApplicationSettings({ readWhileWaiting })} />
+              </SettingsRow>
             </SettingsGroup>
 
             <SettingsGroup title="Advanced">
@@ -6642,12 +6360,14 @@ function SettingsScreen({
                 label="Advanced Math"
                 description={mathAvailable
                   ? 'Uses a local model to generate and run JavaScript for multi-step calculations, then explain the results. Simple questions use your chat model.'
-                  : <>Install Advanced Math model in <a href="#models" onClick={event => { event.preventDefault(); onOpenModels() }}>Models</a> tab to enable multi-step calculations.</>}
+                  : settings.application.advancedMathEnabled ? 'The local math model is unavailable. Reconnect Ollama to run calculations.'
+                    : isMacAppStore() ? 'To enable Advanced Math, make qwen2.5-coder:7b available on your local Ollama server.'
+                    : <>Install the Advanced Math model in <a href="#models" onClick={event => { event.preventDefault(); onOpenModels() }}>Models</a> to enable multi-step calculations.</>}
               >
                 <CheckboxField
                   ariaLabel="Advanced Math"
-                  checked={mathAvailable && settings.application.advancedMathEnabled}
-                  disabled={!mathAvailable}
+                  checked={settings.application.advancedMathEnabled}
+                  disabled={!mathAvailable && !settings.application.advancedMathEnabled}
                   onChange={(advancedMathEnabled) => updateApplicationSettings({ advancedMathEnabled })}
                 />
               </SettingsRow>
@@ -6772,14 +6492,14 @@ function SettingsScreen({
                 <SettingsGroup title="Generation">
                   {selectedModel.engine === 'ollama' && (
                     <div className="settings-row">
-                      <span><strong>Reasoning</strong><small>Auto saves reasoning for calculations and problems that need several steps.</small></span>
+                      <span><strong>Reasoning</strong><small>Auto Reasoning saves reasoning for calculations and problems that need several steps.</small></span>
                       <fieldset className="reasoning-mode" aria-label="Reasoning">
                         {(['auto', 'off', 'on'] as const).map(mode => (
                           <label key={mode}>
                             <input type="radio" name="reasoning-mode" value={mode}
                               checked={activeModelSettings.reasoningMode === mode}
                               onChange={() => updateModelSettings({ reasoningMode: mode, thinking: mode === 'on' })} />
-                            <span>{mode === 'auto' ? 'Auto' : mode === 'off' ? 'Off' : 'On'}</span>
+                            <span>{mode === 'auto' ? 'Auto Reasoning' : mode === 'off' ? 'No Reasoning' : 'Reasoning'}</span>
                           </label>
                         ))}
                       </fieldset>

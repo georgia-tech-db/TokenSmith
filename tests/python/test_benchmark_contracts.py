@@ -15,6 +15,25 @@ from tests.benchmarks.test_buzzdb_grounding import (
 
 
 class BenchmarkContractTests(unittest.TestCase):
+    def test_cross_domain_cases_have_collection_scoped_real_evidence(self):
+        from tests.benchmarks import cross_domain
+        cases = cross_domain.load_cases()
+        self.assertEqual(len(cases), 6)
+        self.assertEqual(len({c["id"] for c in cases}), 6)
+        chunks = {c["tokensmithChunkId"]: c for c in cross_domain.load_chunks()}
+        assert_all_case_chunks_exist(cases, chunks)
+        for case in cases:
+            self.assertTrue(case["referenceAnswer"])
+            self.assertTrue(case["evidenceGroups"])
+            ids = list(dict.fromkeys(cid for g in case["evidenceGroups"] for cid in g["chunkIds"]))
+            self.assertTrue(all(chunks[cid]["_collectionId"] == case["collectionId"] for cid in ids))
+            context = normalize_text("\n".join(chunks[cid]["text"] for cid in ids))
+            self.assertEqual(validate_grounding_case(case, [], ids, context), [], case["id"])
+            self.assertTrue(validate_grounding_case(case, [], [], context), case["id"])
+            for group in case["evidenceGroups"]:
+                for phrase in group.get("requiredContext", []):
+                    self.assertTrue(validate_grounding_case(case, [], ids, context.replace(normalize_text(phrase), "")))
+
     def test_live_worker_keeps_setup_progress_out_of_its_json_protocol(self):
         output = io.StringIO()
         errors = io.StringIO()
@@ -34,9 +53,13 @@ class BenchmarkContractTests(unittest.TestCase):
 
     def test_reasoning_cases_extend_real_retrieval_without_replacing_basic_cases(self):
         cases = load_grounding_cases()
-        self.assertEqual(len(cases), 16)
-        self.assertEqual(len({case["id"] for case in cases}), 16)
-        self.assertEqual(sum(bool(case.get("evidenceGroups")) for case in cases), 6)
+        self.assertEqual(len(cases), 21)
+        self.assertEqual(len({case["id"] for case in cases}), 21)
+        self.assertEqual(sum(bool(case.get("evidenceGroups")) for case in cases), 11)
+        regressions = cases[-5:]
+        self.assertEqual([case["category"] for case in regressions],
+                         ["distractor", "distractor", "multiple_evidence", "code", "table"])
+        self.assertEqual(sum(bool(case.get("retrievalQuery")) for case in cases), 2)
         chunks = {chunk["tokensmithChunkId"]: chunk for chunk in benchmark.all_chunks()}
         assert_all_case_chunks_exist(cases, chunks)
         for case in cases:
@@ -47,6 +70,28 @@ class BenchmarkContractTests(unittest.TestCase):
             ids = list(dict.fromkeys(chunk_id for group in case["evidenceGroups"] for chunk_id in group["chunkIds"]))
             context = normalize_text("\n".join(chunks[chunk_id]["text"] for chunk_id in ids))
             self.assertEqual(validate_grounding_case(case, [], ids, context), [], case["id"])
+
+    def test_code_and_table_evidence_cannot_pass_on_ids_with_missing_text(self):
+        chunks = {chunk["tokensmithChunkId"]: chunk["text"] for chunk in benchmark.all_chunks()}
+        for case in load_grounding_cases():
+            if case.get("category") not in ("code", "table"):
+                continue
+            groups = case["evidenceGroups"]
+            ids = list(dict.fromkeys(cid for group in groups for cid in group["chunkIds"]))
+            context = normalize_text("\n".join(chunks[cid] for cid in ids))
+            self.assertEqual(validate_grounding_case(case, [], ids, context), [])
+            ids_only = {**case, "evidenceGroups": [{"id": g["id"], "chunkIds": g["chunkIds"]} for g in groups]}
+            for group in groups:
+                for required in group["requiredContext"]:
+                    with self.subTest(case=case["id"], removed=required):
+                        # Remove every copy: another intact supporting passage should legitimately pass.
+                        damaged = context.replace(normalize_text(required), "")
+                        self.assertEqual(validate_grounding_case(ids_only, [], ids, damaged), [])
+                        self.assertTrue(validate_grounding_case(case, [], ids, damaged))
+            for group in groups:
+                for cid in group["chunkIds"]:
+                    for required in group["requiredContext"]:
+                        self.assertIn(normalize_text(required), normalize_text(chunks[cid]), cid)
 
     def test_evidence_groups_require_each_prerequisite_and_preserved_text(self):
         case = {"evidenceGroups": [
@@ -68,7 +113,7 @@ class BenchmarkContractTests(unittest.TestCase):
                 "metadata": {
                     "model": benchmark.MODEL["name"], "modelDigest": benchmark.MODEL["digest"],
                     "ollamaVersion": benchmark.MODEL["ollamaVersion"],
-                    "fixtureSha256": benchmark.sha256_bytes(benchmark.FIXTURE_PATH.read_bytes()),
+                    "fixtureSha256": benchmark.cache_metadata(chunks)["fixtureSha256"],
                     "chunksSha256": benchmark.chunks_sha256(chunks),
                     "inputSha256": benchmark.embedding_input_sha256(),
                 },
@@ -138,20 +183,24 @@ class BenchmarkContractTests(unittest.TestCase):
 
         def search(payload):
             self.assertEqual(payload["searchMode"], "hybrid")
+            self.assertEqual(payload["materials"][0]["id"], "2")
+            self.assertEqual(payload["documents"], [{"materialId": "2", "id": "selected"}])
             embed, reason = benchmark.engine.resolve_embedding_provider_for_key(benchmark.MODEL_KEY, payload["embeddingModels"])
             self.assertIsNone(reason)
             self.assertEqual(embed(payload["query"]), [1, 2, 3])
             benchmark.engine.vector_search("args unused by mock")
             return {"sources": [], "reason": None}
 
-        with patch.object(benchmark.engine, "search_library", side_effect=search), \
+        with patch.object(benchmark.store, "study_documents", return_value=[
+                {"materialId": "1", "id": "other"}, {"materialId": "2", "id": "selected"}]), \
+                patch.object(benchmark.engine, "search_library", side_effect=search), \
                 patch.object(benchmark.engine, "ollama_embedding", return_value=[1, 2, 3]) as embed_query, \
                 patch.object(benchmark.store, "vector_search", return_value=[(1, 0.9)]) as vector_search:
-            instance.retrieve_sources("A fresh question?", 8)
+            instance.retrieve_sources("A fresh question?", 8, "2")
             embed_query.assert_called_once_with("A fresh question?", benchmark.MODEL_SPEC, True)
             vector_search.return_value = []
             with self.assertRaisesRegex(AssertionError, "keyword-only"):
-                instance.retrieve_sources("Another fresh question?", 8)
+                instance.retrieve_sources("Another fresh question?", 8, "2")
 
     def test_retrieval_reports_embedding_failure_even_if_search_falls_back(self):
         instance = benchmark.BuzzDBEmbeddingBenchmarkTests()
@@ -165,7 +214,8 @@ class BenchmarkContractTests(unittest.TestCase):
                 pass
             return {"sources": [], "reason": None}
 
-        with patch.object(benchmark.engine, "search_library", side_effect=search), \
+        with patch.object(benchmark.store, "study_documents", return_value=[]), \
+                patch.object(benchmark.engine, "search_library", side_effect=search), \
                 patch.object(benchmark.engine, "ollama_embedding", side_effect=RuntimeError("runner missing")):
             with self.assertRaisesRegex(AssertionError, "Query embedding failed: runner missing"):
                 instance.retrieve_sources("A question?", 8)

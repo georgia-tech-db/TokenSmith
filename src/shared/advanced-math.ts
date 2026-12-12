@@ -28,7 +28,11 @@ export function advancedMathBucket(question: string): AdvancedMathBucket {
   const computation = /\b(?:calculate|compute|evaluate|solve|derive|convert)\b/i.test(text)
   const numbers = text.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) ?? []
   const metric = /\b(?:mean|average|median|weighted|percentage|percent|consecutive|adjacent|variance|standard deviation|subtotal|tax|sum|total|ratio|rate of change)\b/i.test(text)
-  const appliedCalculation = metric && (computation || numbers.length >= 2 || /\b(?:consecutive|adjacent)\b/i.test(text))
+  // Numbers and a metric can also describe a table lookup or a concept.
+  // Reserve the specialist fast path for an operation the student actually requests.
+  const requestsResults = /\b(?:find|list|give|report|show)\s+(?:the\s+)?(?:consecutive|adjacent|changes|differences|sum|total|mean|median|variance|percentage changes)\b/i.test(text)
+  const numericAggregate = /\b(?:sum|mean|average|median|ratio|variance|standard deviation)\s+(?:of|for)\s+[-+.\d]/i.test(text)
+  const appliedCalculation = metric && (computation || numbers.length >= 2 && (requestsResults || numericAggregate))
   const additionalCalculation = /\b(?:then|and)\s+(?:calculate|compute|evaluate|solve|derive|convert)\b/i.test(text)
   // An explanation can accompany a calculation. Concept-only requests still
   // stay on chat; adding teaching instructions must not override data/task intent.

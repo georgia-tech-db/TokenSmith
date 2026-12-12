@@ -1,17 +1,25 @@
 import type { PreparationSettings } from './preparation'
 import type { CleaningProfileId, CleaningRuleId } from './cleaning'
+import type { LatencyTrace } from './latency-trace'
 import type { PracticeReference, PracticeState } from './practice'
 import type { StudyDocumentRef } from './study-scope'
 
-export type ScreenId = 'chat' | 'library' | 'models' | 'settings'
+export type ScreenId = 'chat' | 'practice' | 'library' | 'models' | 'settings'
 
 export type MaterialStatus = 'ready' | 'indexing' | 'paused' | 'needsReview'
 export type LocalModelRole = 'generator' | 'embedder' | 'both'
 
 export interface MaterialIndexProgress {
   materialId: string
-  phase: 'parsing' | 'chunking' | 'embedding' | 'saving' | 'complete' | 'error'
+  phase: 'parsing' | 'chunking' | 'embedding' | 'saving' | 'topics' | 'complete' | 'error'
   percent: number
+  resumePhase?: 'topics'
+  stage?: string
+  stagePercent?: number
+  stageCompleted?: number
+  stageTotal?: number
+  stageElapsedMs?: number
+  estimatedRemainingMs?: number
   processedFiles?: number
   totalFiles?: number
   processedEmbeddings?: number
@@ -33,6 +41,9 @@ export interface ModelDownloadProgress {
 }
 
 export interface CourseMaterial {
+  collectionRevision?: string
+  collectionId?: string
+  collectionTitle?: string
   id: string
   title: string
   detail: string
@@ -111,6 +122,8 @@ export interface ApplicationSettings {
   explanationDepth: ExplanationDepth
   followUpSuggestionCount: number
   showSources: boolean
+  practiceAutoAdvance: boolean
+  readWhileWaiting: boolean
   embeddingGpuEnabled: boolean
   advancedMathEnabled: boolean
 }
@@ -134,6 +147,10 @@ export interface ModelRuntimeSettings {
 export type MessageRole = 'user' | 'assistant'
 
 export interface ChatSource {
+  citationId?: number
+  // Exact text if the generator clipped this source. Null records a whole passage. Older answers omit it.
+  promptText?: string | null
+  collectionRevision?: string
   title: string
   locator: string
   excerpt: string
@@ -184,12 +201,47 @@ export interface AnswerReasoning {
 export type AnswerView = 'original' | 'simple' | 'reasoning'
 
 export interface AnswerVariant {
+  modelId?: string
   text: string
   sources: ChatSource[]
   responseDurationMs: number
   reasoning?: AnswerReasoning
   followUpSuggestions?: string[]
   followUpError?: string
+  latencyTrace?: LatencyTrace
+}
+
+export type ReviewVerdict = 'supported' | 'contradicted' | 'unsupported' | 'background' | 'unchecked'
+
+export interface ReviewClaim {
+  claim: string
+  verdict: ReviewVerdict
+  // 1-based numbers into the passages the answer was given (its displayed sources).
+  passages: number[]
+  // The reviewer's quote from those passages, checked to appear in them.
+  evidence?: string
+  note: string
+  // A support score in (0, 1) from the confidence pass: 1 - P(no) from the one-call
+  // check, or, for gemma4:e4b, the combined score (answer-review.ts), which equals 0.5
+  // at its cutoff. A disagreement with the passage-based verdict is shown separately.
+  supportedConfidence?: number
+}
+
+// A second pass by a generator model over one displayed answer. It is a review,
+// not a correctness guarantee: the same model can repeat its own mistakes.
+export interface AnswerReview {
+  totalSentences?: number
+  claims: ReviewClaim[]
+  missingAssumptions: string[]
+  correctedExplanation?: string
+  // The sources the review was given, in the order its passage numbers refer to.
+  sources: ChatSource[]
+  modelId: string
+  modelName: string
+  // True when the reviewing model is the one that wrote the answer.
+  sameModel: boolean
+  durationMs: number
+  createdAt: string
 }
 
 export interface ChatMessage {
@@ -213,13 +265,18 @@ export interface ChatMessage {
     referenceExchange?: { question: string; answer: string }
     modelSettings?: ModelRuntimeSettings
     applicationSettings?: ApplicationSettings
+    // The model that wrote this answer, so Verify answer can reuse it.
+    modelId?: string
   }
   simplerExplanation?: AnswerVariant
   reasoningAnswer?: AnswerVariant
   explanationView?: AnswerView
+  // One review per answer version, since each version is a different text.
+  answerReviews?: Partial<Record<AnswerView, AnswerReview>>
   responseDurationMs?: number
   followUpSuggestions?: string[]
   followUpError?: string
+  latencyTrace?: LatencyTrace
 }
 
 export interface Conversation {
@@ -229,6 +286,7 @@ export interface Conversation {
   period: 'Today' | 'This week'
   messages: ChatMessage[]
   practiceReference?: PracticeReference
+  practiceSuggestions?: string[]
   documentScope?: StudyDocumentRef[]
 }
 
@@ -240,6 +298,8 @@ export interface TokenSmithSettings {
 }
 
 export interface AppStateSnapshot {
+  pendingInitialLibraryId?: string
+  collectionFormatVersion?: 1
   version: 1
   appVersion: string
   activeScreen: ScreenId

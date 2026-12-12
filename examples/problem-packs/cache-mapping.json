@@ -1,0 +1,72 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "cache-mapping",
+  "revision": "1",
+  "title": "Which cache accesses miss?",
+  "hints": [
+    {
+      "id": "check-condition",
+      "prompt": "Which cache set can hold each block?",
+      "scaffold": "For a direct-mapped cache, compute block number modulo set count. Track the single resident block in that set after each access.",
+      "source": "Workbook rule · In a direct-mapped cache each set holds one block. In a fully associative cache any free line can hold the arriving block."
+    }
+  ],
+  "questions": [
+    {
+      "id": "item-1",
+      "format": "multiple_choice",
+      "text": "An empty direct-mapped cache has 2 sets. Access blocks 0, 2, then 0. What happens on the last access?",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "Hit",
+          "hint": "check-condition"
+        },
+        {
+          "text": "Miss"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "Both blocks map to set zero. Block 2 displaced block 0."
+    },
+    {
+      "id": "item-2",
+      "format": "multiple_choice",
+      "text": "An empty direct-mapped cache has 4 sets. Access blocks 1, 5, then 1. Is the last access a hit?",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "Yes",
+          "hint": "check-condition"
+        },
+        {
+          "text": "No"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "Blocks 1 and 5 map to set one. The final access must fetch block 1 again."
+    },
+    {
+      "id": "item-3",
+      "format": "multiple_choice",
+      "text": "Keep the trace 0, 2, 0 but use an empty fully associative cache with 2 lines. What happens on the last access?",
+      "feedback": "on_completion",
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "Hit"
+        },
+        {
+          "text": "Miss"
+        }
+      ],
+      "correctChoice": 0,
+      "explanation": "The first two blocks occupy separate lines. Neither was evicted."
+    }
+  ]
+}

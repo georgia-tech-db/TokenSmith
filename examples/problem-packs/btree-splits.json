@@ -1,0 +1,75 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "btree-splits",
+  "revision": "1",
+  "title": "When does a B+ tree split reach the root?",
+  "hints": [
+    {
+      "id": "check-condition",
+      "prompt": "What changes in the parent when the leaf splits?",
+      "scaffold": "Trace the new separator into the parent. Add one to the parent’s key count, then compare that count with its capacity.",
+      "source": "Workbook rule · A leaf split inserts one separator into its parent. An internal node splits only if its key count exceeds capacity."
+    }
+  ],
+  "questions": [
+    {
+      "id": "item-1",
+      "format": "multiple_choice",
+      "text": "A leaf splits below the root. The root currently has 2 separator keys and can hold 4. Which nodes split?",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "The leaf and the root",
+          "hint": "check-condition"
+        },
+        {
+          "text": "Only the leaf"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "The root accepts a third separator. Three keys fit in a root with capacity four."
+    },
+    {
+      "id": "item-2",
+      "format": "multiple_choice",
+      "text": "A leaf splits below an internal node with 1 of 3 separator slots occupied. Does this split propagate past that internal node?",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "Yes",
+          "hint": "check-condition"
+        },
+        {
+          "text": "No"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "The internal node now holds two keys, so the propagation stops there."
+    },
+    {
+      "id": "item-3",
+      "format": "multiple_choice",
+      "text": "A leaf splits. Its parent already has 3 of 3 separator slots occupied. The root above it holds 1 of 4 keys. Where does splitting stop?",
+      "feedback": "on_completion",
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "At the leaf"
+        },
+        {
+          "text": "At the parent"
+        },
+        {
+          "text": "After the root splits"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "The parent overflows and splits. The root accepts one separator and stays within capacity."
+    }
+  ]
+}

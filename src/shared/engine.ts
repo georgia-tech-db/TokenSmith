@@ -10,6 +10,7 @@ import type {
   TokenSmithSettings
 } from './app-state'
 import type { CleaningProfileId, CleaningRuleId } from './cleaning'
+import type { LatencySpan, LatencyTrace } from './latency-trace'
 
 export type ConversationContextMode = 'standalone' | 'contextual'
 
@@ -53,6 +54,7 @@ export interface EngineInfo {
 
 export interface EngineChatRequest {
   practiceTask?: import('./quiz').PracticeTask
+  practiceAllowedIds?: string[]
   requestId?: string
   prompt: string
   selectedPassage?: ChatSelectedPassage
@@ -74,10 +76,31 @@ export interface EngineChatRequest {
   retrievedSources?: ChatSource[]
 }
 
+export interface EngineAnswerReviewRequest {
+  requestId?: string
+  question: string
+  selectedPassage?: ChatSelectedPassage
+  referenceExchange?: ChatReferenceExchange
+  answer: string
+  sources: ChatSource[]
+  model: LocalModel
+  modelSettings?: ModelRuntimeSettings
+}
+
+export interface EngineAnswerReviewResponse {
+  totalSentences: number
+  claims: import('./app-state').ReviewClaim[]
+  missingAssumptions: string[]
+  correctedExplanation?: string
+  modelName: string
+  durationMs: number
+}
+
 // Runtime callbacks stay in the main process; only answer payloads cross IPC.
 export interface EngineRunOptions {
   signal?: AbortSignal
   onAnswer?: (answer: EngineChatResponse, hasFollowUps: boolean) => void
+  onAnswerDelta?: (text: string) => void
 }
 
 export interface EngineChatResponse {
@@ -87,8 +110,15 @@ export interface EngineChatResponse {
   text: string
   sources: ChatSource[]
   reasoning?: AnswerReasoning
+  latencyTrace?: LatencyTrace
   followUpSuggestions?: string[]
   followUpError?: string
+}
+
+export interface LibrarySearchResult {
+  sources: ChatSource[]
+  reason?: string
+  retrievalChildren?: LatencySpan[]
 }
 
 export interface EngineQuestionSuggestionRequest {
@@ -187,6 +217,7 @@ export interface PickMaterialsResult {
 }
 
 export interface PickMaterialFolderResult {
+  kind?: 'folder' | 'document'
   canceled: boolean
   path?: string
   title?: string

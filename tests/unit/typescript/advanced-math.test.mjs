@@ -31,7 +31,9 @@ test('three intent buckets distinguish computation from definitions, lookups and
     'For values 4, 8 and 16, list consecutive differences and their mean.','What is 9 + 4 * 2?']) {
     assert.equal(advancedMathBucket(question),'math',question)
   }
-  for(const question of ['Compare the outcomes.','What about their average?','Find the eigenvalues of this matrix.',
+  for(const question of ['What is the average-case complexity of binary search on 512 or 1024 items?',
+    'The mean throughput on 5 and 10 connections is already listed in the table. Which row corresponds to 10?',
+    'Compare the outcomes.','What about their average?','Find the eigenvalues of this matrix.',
     'Assess plans A at 9 credits and B at 4 credits when each has a fee of 2 credits.']) assert.equal(advancedMathBucket(question),'ambiguous',question)
 })
 
@@ -67,6 +69,28 @@ test('off and obvious ordinary requests keep the default model without classifie
   assert.equal(ordinary.model,defaultModel)
   assert.equal(ordinary.advancedMathPlan.route,'chat')
   assert.deepEqual(s.counts(),{resolves:0,inventories:0})
+})
+
+test('sourced ordinary chat keeps the retrieval rewrite with Advanced Math on or off', async () => {
+  const prompt = 'What is normalization?'
+  const rewritten = 'database normalization normal forms'
+  const source = { title: 'Course notes', locator: 'Section 2', excerpt: 'Normal forms reduce redundancy.' }
+  const s = service({ resolve: async () => ({ mode: 'standalone', query: rewritten, clarification: '', reasoning: false }),
+    status: async () => { throw new Error('Ordinary chat must not load the specialist inventory.') } })
+  for (const enabled of [true, false]) {
+    const prepared = await prepareRewrittenStudyChat({ ...request, prompt, advancedMathEnabled: enabled }, {
+      resolve: input => s.router.resolve(input),
+      search: async (query, plan) => {
+        assert.equal(query, rewritten)
+        assert.equal(plan?.route, enabled ? 'chat' : undefined)
+        return { sources: [source] }
+      }
+    })
+    assert.equal(prepared.request.answerPrompt, prompt)
+    assert.equal(prepared.request.retrievalQuery, rewritten)
+    assert.deepEqual(prepared.request.retrievedSources, [source])
+    assert.deepEqual(prepared.latencySpans.map(span => span.stage), ['Question understanding', 'Library search'])
+  }
 })
 
 test('confirmed missing installation clears the saved opt-in; installing never enables it',()=>{
@@ -207,7 +231,7 @@ test('RAG selects the math retrieval budget before searching, preserving the ori
     assert.equal(query,request.prompt)
     assert.equal(plan.model.ollamaModelName,advancedMathModelName)
     assert.equal(plan.modelSettings.contextLength,8192)
-    return sources
+    return { sources }
   }})
   assert.equal(searches,1)
   assert.equal(prepared.request.prompt,request.prompt)
@@ -220,7 +244,7 @@ test('RAG selects the math retrieval budget before searching, preserving the ori
 test('combined routing schema is opt-in and does not alter ordinary rewrite validation',()=>{
   const classified={mode:'standalone',query:'Paraphrase',clarification:'',reasoning:false,answer_route:'math',route_reason:'Multiple derived results.'}
   const result=parseQuestionRewrite(JSON.stringify(classified),'Original?',false,true)
-  assert.equal(result.query,'Original?')
+  assert.equal(result.query,'Paraphrase')
   assert.equal(result.answerRoute,'math')
   assert.throws(()=>parseQuestionRewrite(JSON.stringify(classified),'Original?'))
   assert.throws(()=>parseQuestionRewrite(JSON.stringify({...classified,answer_route:'unknown'}),'Original?',false,true))
@@ -252,6 +276,7 @@ test('end-to-end cloud default dispatches math to local Qwen for two calls, with
       const body=JSON.parse(options.body)
       assert.equal(body.model,advancedMathModelName)
       assert.equal(body.format,undefined)
+      assert.equal(body.stream,false)
       assert.equal(body.options.temperature,0)
       assert.equal(body.think,false)
       generationCalls++
@@ -264,11 +289,16 @@ test('end-to-end cloud default dispatches math to local Qwen for two calls, with
     }
     const result=await engine.sendChatMessage({...request,model:{...defaultModel,engine:'remote',apiKey:'secret',baseUrl:'https://cloud.invalid',remoteModelName:'cloud'},
       retrievedSources:[{title:'Batch measurements',excerpt:'Hidden contradictory value: 99.',context:'Nine records per batch; four batches. Subtract two discarded records.'}]},
-      {signal:controller.signal,onAnswer:(answer,followUps)=>published.push({answer,followUps})})
+      {signal:controller.signal,onAnswer:(answer,followUps)=>published.push({answer,followUps}),
+        onAnswerDelta:()=>assert.fail('The calculation must not stream model-written code to the answer preview.')})
     assert.equal(generationCalls,2)
     assert.equal(result.modelName,'Qwen2.5-Coder 7B')
     assert.equal(result.advancedMathUsed,true)
     assert.equal(result.sources.length,1)
+    assert.equal(result.reasoning.modelId,`ollama:${advancedMathModelName}`)
+    assert.deepEqual(result.latencyTrace.spans.map(span=>span.stage), ['Context packing','Answer generation'])
+    assert.equal(result.sources[0].citationId,1)
+    assert.equal(result.sources[0].promptText,null)
     assert.match(result.text,/34/)
     assert.deepEqual(published,[{answer:result,followUps:false}])
   } finally {globalThis.fetch=originalFetch}
@@ -343,7 +373,7 @@ test('contextual RAG rewriting shares classification and does not repeat it at a
       searches++
       assert.equal(plan.route,'math')
       assert.match(query,/measurement table/)
-      return [{title:'Measurements',excerpt:'Measurement table values: 9 and 4.'}]
+      return { sources: [{title:'Measurements',excerpt:'Measurement table values: 9 and 4.'}] }
     }})
     const result=await engine.sendChatMessage(prepared.request)
     assert.deepEqual(models,['default',advancedMathModelName,advancedMathModelName])

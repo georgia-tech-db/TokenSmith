@@ -7,21 +7,17 @@ only the local Ollama model `qwen2.5-coder:7b`, independently of the default cha
 model. Legacy JavaScript settings and former experimental model selections are
 ignored.
 
-When the model is unavailable, Settings shows a disabled, unchecked switch and an
-inline link to **Models**. Download, pause/resume and removal belong to the
-**Ollama qwen2.5-Coder 7B** card, labeled **Math Model**, in **Your models**. The card
-is absent from **Add local model**. Its disabled **Active Model** control identifies
-the sole math model; it does not enable the setting or change the default chat model.
-The download is approximately 4.7 GB; runtime context needs additional memory.
+In the direct-download app, **Models → Your models → Ollama qwen2.5-Coder 7B**
+has controls to download, pause, resume and remove the specialist. The
+download is approximately 4.7 GB. In the Mac App Store build, the switch becomes
+available when an existing local Ollama server reports the specialist installed.
 
-After installation, Settings explains that the local model generates and runs
-JavaScript for multi-step calculations, then explains the results. Installation
-does not automatically enable the feature. Opt-in persists across restarts.
-Availability is checked on startup, app focus, navigation and model download changes.
-A confirmed removal clears the saved opt-in. An offline server makes the feature
-unavailable and keeps chat on the normal path without treating a connection failure
-as proof of removal. Main-process dispatch independently checks model availability;
-a missing model produces a clear error instead of silently substituting another model.
+Enable the switch in Settings after installation. TokenSmith remembers that
+choice across restarts and checks the model inventory in Settings and when a
+chat needs the specialist. A confirmed removal clears the saved preference.
+An offline server preserves the preference. Fresh onboarding with Advanced
+Math off does not require the specialist. TokenSmith loads the packaged QuickJS
+runtime when a calculation needs it.
 
 ## Routing
 

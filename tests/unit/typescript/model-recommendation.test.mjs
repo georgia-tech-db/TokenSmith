@@ -148,7 +148,7 @@ test('Windows ARM and Intel Macs can use the conservative CPU fallback', () => {
   }
 })
 
-test('catalog, fallback, and context agree with the measured setup', () => {
+test('default chat model is Gemma E4B and device recommendations use the catalog', () => {
   const {recommendedOllamaChatModel} = requireTranspiledTs('src/shared/ollama.ts')
   assert.equal(recommendedOllamaChatModel, 'gemma4:e4b')
   assert.equal(localModelCatalog.length, 3)

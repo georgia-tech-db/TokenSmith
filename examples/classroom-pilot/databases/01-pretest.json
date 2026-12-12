@@ -1,0 +1,30 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "pilot-databases-01-pretest",
+  "revision": "1",
+  "courseId": "pilot-databases",
+  "title": "B+ tree splits · Before practice",
+  "questions": [
+    {
+      "id": "starting-tree",
+      "text": "Use bottom-up B+ tree insertion with no sibling redistribution. A full leaf splits. Its parent holds 4 of 4 separator keys. The root above the parent holds 2 of 4. Which nodes split? Give the parent and root counts that justify your answer.",
+      "format": "short_answer",
+      "feedback": "on_completion",
+      "explanation": "The leaf and parent split. The parent briefly needs 5 slots and sends one separator up. The root goes from 2 to 3, so the height stays the same.",
+      "criteria": [
+        "Identifies the leaf split.",
+        "Shows the parent needs 5 of 4 slots.",
+        "Shows the root reaches 3 of 4 slots.",
+        "Identifies the parent as the highest split."
+      ],
+      "concept": {
+        "id": "split-propagation",
+        "title": "B+ tree splits"
+      },
+      "references": [
+        "https://cs186berkeley.net/notes/note4/"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "map-scales",
+  "revision": "1",
+  "title": "Reasoning with map scales",
+  "hints": [
+    {
+      "id": "check-condition",
+      "prompt": "What units should remain after you use the map scale?",
+      "scaffold": "Write the rate as kilometers per centimeter. Combine it with the measured length so centimeters cancel.",
+      "source": "Workbook rule · Ground distance equals map length multiplied by the distance represented by one map unit."
+    },
+    {
+      "id": "divide-or-multiply",
+      "prompt": "If the route on paper gets longer, should the ground distance grow or shrink?",
+      "scaffold": "For each centimeter, count one full group of kilometers. Three centimeters means three groups of the distance per centimeter.",
+      "source": "Workbook rule · A scale measured in kilometers per centimeter converts paper length to ground distance."
+    }
+  ],
+  "questions": [
+    {
+      "id": "item-1",
+      "format": "multiple_choice",
+      "text": "One centimeter represents 4 km. A route measures 3 cm. What distance does it represent?",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "7 km",
+          "hint": "check-condition"
+        },
+        {
+          "text": "12 km"
+        },
+        {
+          "text": "0.75 km",
+          "hint": "divide-or-multiply"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "Three groups of four kilometers give twelve kilometers."
+    },
+    {
+      "id": "item-2",
+      "format": "multiple_choice",
+      "text": "A route measures 5 cm at 2 km per cm. What is the ground distance?",
+      "feedback": "immediate",
+      "retry": true,
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "7 km",
+          "hint": "check-condition"
+        },
+        {
+          "text": "10 km"
+        }
+      ],
+      "correctChoice": 1,
+      "explanation": "Five groups of two kilometers give ten kilometers."
+    },
+    {
+      "id": "item-3",
+      "format": "multiple_choice",
+      "text": "A road is 24 km long. On a map at 6 km per cm, how long is the road on paper?",
+      "feedback": "on_completion",
+      "requireReasoning": true,
+      "choices": [
+        {
+          "text": "4 cm"
+        },
+        {
+          "text": "18 cm"
+        },
+        {
+          "text": "144 cm"
+        }
+      ],
+      "correctChoice": 0,
+      "explanation": "Divide 24 kilometers by 6 kilometers per centimeter to obtain four centimeters."
+    }
+  ]
+}

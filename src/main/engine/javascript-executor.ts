@@ -1,4 +1,12 @@
-import { getQuickJS } from 'quickjs-emscripten'
+async function loadQuickJS() {
+  const [{ newQuickJSWASMModuleFromVariant }, { default: releaseSync }] = await Promise.all([
+    import('quickjs-emscripten-core'),
+    import('@jitl/quickjs-wasmfile-release-sync')
+  ])
+  return newQuickJSWASMModuleFromVariant(releaseSync)
+}
+
+let modulePromise: ReturnType<typeof loadQuickJS> | undefined
 
 export const javascriptLimits = {
   codeBytes: 8_192,
@@ -39,7 +47,11 @@ export async function executeIsolatedJavascript(code: string): Promise<Javascrip
     return { ok: false, error: 'Code is empty.', latencyMs: performance.now() - started }
   }
 
-  const quickJS = await getQuickJS()
+  modulePromise ??= loadQuickJS().catch(error => {
+    modulePromise = undefined
+    throw error
+  })
+  const quickJS = await modulePromise
   const runtime = quickJS.newRuntime()
   runtime.setMemoryLimit(javascriptLimits.memoryBytes)
   runtime.setMaxStackSize(javascriptLimits.stackBytes)

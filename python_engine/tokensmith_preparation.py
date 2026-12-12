@@ -1,6 +1,12 @@
 """LLM boundary selection over immutable source spans; no generated source text."""
 from __future__ import annotations
 
+try:
+    from tokensmith_errors import RecoveryError, coded_error, provider_error
+except ImportError:
+    from python_engine.tokensmith_errors import RecoveryError, coded_error, provider_error
+
+import base64
 import hashlib
 import json
 import re
@@ -9,8 +15,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+try:
+    from tokensmith_embedding_limits import EMBEDDING_TEXT_LIMIT
+except ImportError:
+    from python_engine.tokensmith_embedding_limits import EMBEDDING_TEXT_LIMIT
+
 VERSION = 15
-MAX_CHUNK_CHARS = 2400
+# Preserve complete AI passages unless they exceed the embedding input budget.
+MAX_CHUNK_CHARS = EMBEDDING_TEXT_LIMIT
 SYSTEM = """Divide the document excerpt into complete, self-contained reading passages.
 An outer document or chapter title can contain many independently titled works,
 examples, or sections. Keep each of those separate, not just the outer title.
@@ -145,7 +157,12 @@ def prepare_blocks(blocks: list[dict], complete: Callable, cache: Path,
         error = ''
         rejected = ''
         for attempt in range(3):
-            progress(cursor, len(blocks), 'Checking boundaries' if proposal else 'Reading and grouping')
+            pages = [b['page'] for b in window if b.get('page')]
+            lines = [b['line'] for b in window if b.get('line')]
+            location = (f'pages {min(pages)}–{max(pages)}' if pages else
+                        f'lines {min(lines)}–{max(lines)}' if lines else '')
+            stage = 'Checking cached boundaries' if proposal else 'Reading and grouping chunks using LLM'
+            progress(cursor, len(blocks), f'{stage} · {location} · {cursor} of {len(blocks)} text blocks')
             try:
                 if proposal is None:
                     previous_text = ('Heading: ' + previous['group']['title'] + '\n' + prompt['previous_unit']['tail']) if previous else '(none)'
@@ -164,12 +181,14 @@ def prepare_blocks(blocks: list[dict], complete: Callable, cache: Path,
                     proposal = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', proposal.strip()))
                 write_json(entry, proposal)
                 break
+            except RecoveryError:
+                raise
             except (ValueError, TypeError, KeyError) as exc:
                 rejected = (proposal if isinstance(proposal, str) else json.dumps(proposal))[:4000]
                 proposal, error = None, str(exc)
                 progress(cursor, len(blocks), f'Retrying invalid boundaries: {error}')
         if proposal is None:
-            raise ValueError('AI preparation could not produce valid boundaries after three attempts. ' + error)
+            raise coded_error('TS-PREP-002', 'AI preparation could not produce valid boundaries after three attempts.')
         by_id = {b['id']: index for index, b in enumerate(window)}
         start = 0
         for i, group in enumerate(groups):
@@ -206,14 +225,55 @@ def completion_client(model: dict) -> Callable:
     if engine not in ('remote', 'ollama'):
         raise ValueError('Choose an available chat model for AI preparation in collection settings.')
     if engine == 'remote' and not model.get('apiKey'):
-        raise ValueError('Reconnect the preparation model in Models before preparing this collection.')
+        raise coded_error('TS-CLOUD-001', 'Reconnect the preparation model in Models before preparing this collection.', modelId=model.get('id'), operation='preparation')
 
-    def complete(messages: list[dict], schema: dict) -> str:
+    prepared_contexts = set()
+    def prepare(*, image=False, progress=lambda message: None):
+        if engine != 'ollama':
+            return
+        context = max(4096, min(int(model.get('contextLength') or (16384 if image else 8192)), 16384))
+        if context in prepared_contexts:
+            return
+        base = str(model.get('ollamaBaseUrl') or 'http://127.0.0.1:11434').rstrip('/')
+        name = model.get('ollamaModelName') or model.get('name')
+        try:
+            with urllib.request.urlopen(base + '/api/ps', timeout=10) as response:
+                running = json.load(response).get('models', [])
+            if any(item.get('name') == name and item.get('context_length') == context for item in running):
+                prepared_contexts.add(context)
+                return
+        except (OSError, ValueError):
+            pass  # Older servers may not expose loaded models; use the load request.
+        progress(f'Loading {model.get("name") or name} for OCR')
+        request = urllib.request.Request(base + '/api/chat', data=json.dumps({
+            'model': name, 'messages': [], 'stream': False, 'keep_alive': '5m',
+            'options': {'num_ctx': context}}).encode(), headers={'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(request, timeout=900) as response:
+                result = json.load(response)
+            if result.get('error'):
+                raise ValueError('Could not load the OCR model: ' + str(result['error']))
+        except (OSError, TimeoutError) as error:
+            raise ValueError('Could not load the OCR model. Check Ollama, then resume preparation.') from error
+        prepared_contexts.add(context)
+
+    def complete(messages: list[dict], schema: dict, *, image: bytes | None = None) -> str:
+        # Only the PDF preparer supplies an image. Keep text-only requests unchanged.
+        if image is not None:
+            encoded = base64.b64encode(image).decode('ascii')
+            last = messages[-1]
+            attachment = ({'images': [encoded]} if engine == 'ollama' else {'content': [
+                {'type': 'text', 'text': last['content']},
+                {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + encoded}}]})
+            messages = [*messages[:-1], {**last, **attachment}]
         if engine == 'ollama':
             base = str(model.get('ollamaBaseUrl') or 'http://127.0.0.1:11434').rstrip('/')
+            context = max(4096, min(int(model.get('contextLength') or (16384 if image is not None else 8192)), 16384))
             body = {'model': model.get('ollamaModelName') or model.get('name'), 'messages': messages,
                     'stream': False, 'format': schema, 'think': False,
-                    'options': {'temperature': 0, 'num_ctx': max(4096, min(int(model.get('contextLength') or 8192), 16384)), 'num_predict': 4096}}
+                    'options': {'temperature': 0, 'num_ctx': context,
+                                'num_predict': min(8192, context // 2) if image is not None else 4096,
+                                **({'repeat_penalty': 1.1, 'repeat_last_n': 256} if image is not None else {})}}
             url = base + '/api/chat'
         else:
             base = str(model.get('baseUrl') or '').rstrip('/')
@@ -223,15 +283,22 @@ def completion_client(model: dict) -> Callable:
             'Content-Type': 'application/json',
             **({'Authorization': 'Bearer ' + model['apiKey']} if engine == 'remote' else {})})
         try:
-            with urllib.request.urlopen(request, timeout=150) as response:
+            with urllib.request.urlopen(request, timeout=900 if image is not None else 150) as response:
                 result = json.load(response)
         except urllib.error.HTTPError as exc:
-            raise ValueError(f'Preparation model returned HTTP {exc.code}. Check its connection and model settings.') from None
+            detail = exc.read(4096).decode('utf-8', errors='replace')
+            raise provider_error(exc.code, detail, model, 'preparation') from None
         except TimeoutError:
-            raise ValueError('The preparation model took too long to respond. Pause other model jobs or choose a faster model, then resume.') from None
+            raise coded_error('TS-MODEL-003', 'The preparation model took too long to respond. Pause other model jobs or choose a faster model, then resume.', modelId=model.get('id'), modelName=model.get('name'), operation='preparation') from None
         except urllib.error.URLError as exc:
-            raise ValueError('The preparation model could not be reached. Start or reconnect it, then resume.') from None
+            raise coded_error('TS-CLOUD-005' if engine == 'remote' else 'TS-MODEL-001', 'The preparation model could not be reached.', modelId=model.get('id'), operation='preparation') from None
         if engine == 'ollama':
+            if result.get('done_reason') == 'length':
+                raise coded_error('TS-MODEL-007', 'The preparation response was cut short because the model reached its output limit. Try another preparation model, then resume.')
             return result.get('message', {}).get('content', '')
-        return (result.get('choices') or [{}])[0].get('message', {}).get('content', '')
+        choice = (result.get('choices') or [{}])[0]
+        if choice.get('finish_reason') == 'length':
+            raise coded_error('TS-MODEL-007', 'The preparation response was cut short. Choose a model with a larger output limit.')
+        return choice.get('message', {}).get('content', '')
+    complete.prepare = prepare
     return complete

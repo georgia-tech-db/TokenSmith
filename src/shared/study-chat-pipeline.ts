@@ -1,9 +1,9 @@
-import type { ChatMessage, ChatSource } from './app-state'
+import type { ChatMessage } from './app-state'
 import { questionWithSelection } from './chat-selection'
-import { reasoningMode } from './reasoning'
 import type {
-  AdvancedMathPlan, ChatReferenceExchange, EngineChatRequest, EngineQuestionRewriteRequest, QuestionRewrite
+  AdvancedMathPlan, ChatReferenceExchange, EngineChatRequest, EngineQuestionRewriteRequest, LibrarySearchResult, QuestionRewrite
 } from './engine'
+import { startLatencySpan, type LatencySpan } from './latency-trace'
 
 export function answerForDisplay(message: ChatMessage) {
   if (message.explanationView === 'reasoning' && message.reasoningAnswer) return message.reasoningAnswer
@@ -31,7 +31,7 @@ export function trimReferenceExchange(exchange: ChatReferenceExchange, maxChars:
 
 interface RewritePipelineDependencies {
   resolve: (request: EngineQuestionRewriteRequest) => Promise<QuestionRewrite>
-  search: (query: string, plan?: AdvancedMathPlan) => Promise<ChatSource[]>
+  search: (query: string, plan?: AdvancedMathPlan) => Promise<LibrarySearchResult>
 }
 
 export async function prepareRewrittenStudyChat(
@@ -42,35 +42,51 @@ export async function prepareRewrittenStudyChat(
   request?: EngineChatRequest
   rewriteMs: number
   searchMs: number
+  latencySpans: LatencySpan[]
 }> {
   const previous = lastChatExchange(request.messages)
-  const needsRewrite = Boolean(previous || request.selectedPassage ||
-    (request.model?.engine === 'ollama' && reasoningMode(request.modelSettings) === 'auto'))
-  const rewriteStart = performance.now()
-  const advancedMathEnabled = request.advancedMathEnabled ?? request.applicationSettings?.advancedMathEnabled ?? false
-  const resolution: QuestionRewrite = needsRewrite || advancedMathEnabled
-    ? await dependencies.resolve({ ...request, advancedMathEnabled, resolveContext: needsRewrite })
-    : { mode: 'standalone', query: request.prompt, clarification: '', reasoning: false }
-  const rewriteMs = needsRewrite || advancedMathEnabled ? performance.now() - rewriteStart : 0
+  const rewriteTimer = startLatencySpan('Question understanding')
+  const advancedMathEnabled = request.advancedMathEnabled ?? request.applicationSettings?.advancedMathEnabled
+  const resolution = await dependencies.resolve(advancedMathEnabled
+    ? { ...request, advancedMathEnabled, resolveContext: true } : request)
+  const rewriteSpan = rewriteTimer.finish({
+    status: 'ok',
+    inCount: previous ? 1 : 0,
+    details: {
+      history_turns: previous ? 1 : 0,
+      selected_passage: Boolean(request.selectedPassage),
+      mode: resolution.mode
+    }
+  })
+  const rewriteMs = rewriteSpan.durationMs
   if (resolution.mode === 'clarify') {
-    return { resolution, rewriteMs, searchMs: 0 }
+    return { resolution, rewriteMs, searchMs: 0, latencySpans: [rewriteSpan] }
   }
 
   // A selected passage is explicit context, even if the model labels its query standalone.
   const mode = request.selectedPassage ? 'contextual' : resolution.mode
-  const query = mode === 'standalone' ? request.prompt : resolution.query
+  const query = resolution.query
   if (!query.trim()) throw new Error('The question rewriter returned an empty search query.')
-  const searchStart = performance.now()
-  const retrievedSources = await dependencies.search(query, resolution.advancedMathPlan)
-  const searchMs = performance.now() - searchStart
+  const searchTimer = startLatencySpan('Library search')
+  const searchResult = await dependencies.search(query, resolution.advancedMathPlan)
+  const retrievedSources = searchResult.sources
+  const retrievalSpan = searchTimer.finish({
+    outCount: retrievedSources.length,
+    details: {
+      mode: request.applicationSettings?.searchMode ?? 'hybrid',
+      reason: searchResult.reason ?? null
+    },
+    children: searchResult.retrievalChildren
+  })
   return {
     resolution: { ...resolution, mode, query },
     rewriteMs,
-    searchMs,
+    searchMs: retrievalSpan.durationMs,
+    latencySpans: [rewriteSpan, retrievalSpan],
     request: {
       ...request,
-      ...(resolution.advancedMathPlan ? { advancedMathPlan: resolution.advancedMathPlan } : {}),
-      ...(advancedMathEnabled ? { preparationTiming: { contextAndRoutingMs: rewriteMs, retrievalMs: searchMs } } : {}),
+      ...(resolution.advancedMathPlan && { advancedMathPlan: resolution.advancedMathPlan,
+        preparationTiming: { contextAndRoutingMs: rewriteMs, retrievalMs: retrievalSpan.durationMs } }),
       // A rewrite is a retrieval aid, never the student's replacement task.
       answerPrompt: request.prompt,
       retrievalQuery: query,

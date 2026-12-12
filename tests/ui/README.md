@@ -1,5 +1,29 @@
 # Chat Interaction Checks
 
+## Collection lifecycle
+
+With the preview server below, run `node tests/ui/collections-check.mjs` (set
+`PRACTICE_UI_URL` to the server's `/tests/ui/practice.html` URL). This exercises
+Create/Open/Close, folder-or-file selection, restart state, saved topics, closing
+during Chat and Practice, rejection of late replies, and desktop/narrow layouts.
+The fixture never uses real model calls or personal app data.
+
+After `npm run build`, `node tests/ui/collection-native-check.mjs` exercises the
+built Electron app and its real preload/IPC with disposable app data and real
+empty indexes. It verifies legacy study-data reset while retaining settings and
+models, creation, unload, restart, and reload. `ELECTRON_PATH` can override the
+default macOS development executable. Both checks accept `PLAYWRIGHT_MODULE`;
+the browser check also accepts `CHROME_PATH`.
+
+`npm run test:integration` includes real document indexing and retrieval across
+two collection databases with overlapping IDs. Embedding responses come from a
+local deterministic server. It checks moved folders, source relocation, saved
+topics, byte-preserving load/unload, repeated reload, and cancellation of real
+Python search/indexing workers. Registry/format edge cases also run in the
+TypeScript and Python unit suites.
+
+## Chat fixture
+
 Run `npx vite --config tests/ui/vite.config.mjs --host 127.0.0.1 --port 5186`, then open
 `http://127.0.0.1:5186/tests/ui/chat-interactions.html`.
 
@@ -70,22 +94,42 @@ Open `/tests/ui/generation-progress.html`. This uses the real App with manually 
 
 These checks verify behavior, not prediction accuracy. Predictions improve through actual completed runs; no additional model calls are made to obtain estimates.
 
-## Read the first source while waiting
+## Shared source pane in Chat and Practice
 
-Use `/tests/ui/generation-progress.html?preview=markdown` (or `?preview=pdf`) with the same preview server. These variants supply tiny fixture documents through the fake bridge; no user files are opened.
+Run `node tests/ui/shared-source-pane-check.mjs` with `SOURCE_PANE_UI_URL` set to
+ the preview server origin (default `http://127.0.0.1:5198`). Set
+`PLAYWRIGHT_MODULE` and `CHROME_PATH` for an external browser installation.
+The fixtures use the real App with deterministic replies, without model calls
+or desktop data. Screenshots go to `/tmp/tokensmith-shared-source-pane`.
 
-- Send a question. The first source opens automatically at its passage/page inside Chat, with navigation and the bottom progress strip still accessible.
-- **Deliver answer** closes the automatic reader immediately while the strip continues Preparing follow-ups. **Finish suggestions** updates the same answer.
-- Close the reader yourself during generation; it must remain closed. Stop or fail the request; the automatic reader must close. Visit Settings; it must not remain above Settings or reopen when the answer arrives.
-- Add `&slow-source`, send, deliver the answer, then click **Finish source load**. The late load must not open a reader. Repeat with Stop and a conversation switch.
-- Add `&answer-delay`, send, and dismiss the automatic reader. Click **Deliver answer**, then immediately open Second source manually. After the two-second answer delay, that manually opened source must remain visible. Close it and verify the answer is already present.
-- Turn Show Sources off: no automatic reader should open. With no retrieved source or an unavailable document, answer generation must continue normally.
+- Read while waiting shows a passage beside the conversation. Completion keeps
+  its reading position and does not steal typing focus. No Keep open control is needed.
+- Source navigation and closing are explicit. Dismissed previews stay dismissed;
+  switching mode, conversation or Practice question clears stale evidence.
+- Open document launches the full Markdown/PDF reader. Back to passage / Back to
+  cited page returns to the citation. Closing the reader leaves the passage pane.
+- Tests cover document-load errors/retry, late responses, desktop/narrow layout,
+  historical question association, source preferences and independent mastery.
+  Reading a source does not count as help; receiving a Chat explanation does.
+
+For manual testing use `/tests/ui/generation-progress.html?preview=markdown&mixed&long-source`.
+Send a question, scroll the passage, then Deliver answer and Finish suggestions.
+With `&slow-source`, Open document waits for Finish source load: moving to another
+passage or closing the pane must invalidate that pending document load.
+
+## Shared cloud connections
+
+Run `node tests/ui/cloud-connections-check.mjs` with `CLOUD_UI_URL` pointing to the preview's `/tests/ui/cloud-generators.html`. Set `PLAYWRIGHT_MODULE` and `CHROME_PATH` when using an external Playwright installation.
+
+This drives the production UI with fake credentials: two chat models and one embedder share a connection; key replacement preserves IDs; forgetting requires confirmation and disconnects all three even if the sheet closes; reload and Library do not substitute another embedder; reconnect repairs the connection. Desktop and mobile screenshots are saved under `/tmp/tokensmith-cloud-connections-ui`.
+
+Service tests separately cover encrypted restart persistence, endpoint isolation, invalid embedding responses, concurrent connection changes, and main-process credential injection into indexing/search requests. No real cloud account is contacted.
 
 ## Contents and mixed source navigation
 
 Use `/tests/ui/generation-progress.html?preview=markdown&mixed`. This supplies two Markdown files and two PDFs, both as retrieved sources and as a Library collection.
 
-- Expand Contents, click the second Details entry, and verify that it jumps to the second matching section. Summary uses Setext syntax and must appear; `# Not a heading` inside the code fence must not. Back to chunk returns to the highlighted passage. Collapse Contents, reopen another Markdown source, and confirm the preference is remembered.
+- Click Open document, expand Contents, click the second Details entry, and verify that it jumps to the second matching section. Summary uses Setext syntax and must appear; `# Not a heading` inside the code fence must not. Back to passage returns to the highlighted passage. Collapse Contents, reopen another Markdown source, and confirm the preference is remembered.
 - Next source visits PDF, Markdown, then PDF, showing Source 1–4 of 4. Previous visits the reverse order. Boundary buttons are disabled. PDF page navigation remains independent.
 - Navigate to a different source while generation is pending, then Deliver answer. The chosen reader must stay open.
 - In Library, open Course book, select slides.pdf, and open Page 1. It starts at Source 2 of 4; Next opens exercises.md and then appendix.pdf, regardless of which document's chunks are selected behind the reader.
@@ -93,3 +137,85 @@ Use `/tests/ui/generation-progress.html?preview=markdown&mixed`. This supplies t
 - Check 866px and 390px widths. The header controls remain visible; Contents becomes a panel above the text in narrow windows.
 
 Parsed heading targets and mixed-source ordering also run in the TypeScript unit suite.
+
+## Query plans
+
+`query-plan-check.mjs` checks the Show query plan action after Explain more simply,
+keyboard access, optional/late/malformed traces, per-answer-version plans, reload
+persistence, and desktop/mobile layout. It uses `query-plan.html` and the full-app
+`reasoning-retry.html?plan-test` fixture. See [query-plan.md](../../docs/query-plan.md)
+for commands. Set `QUERY_PLAN_UI_URL` to the fixture server origin (default
+`http://127.0.0.1:5196`) and optionally `QUERY_PLAN_OUTPUT` for screenshots.
+
+## Topic practice progress
+
+Run `node tests/ui/topic-progress-check.mjs` against the fixture server, with
+`TOPIC_PROGRESS_UI_URL` pointing to `/tests/ui/topic-progress.html` (default port
+5197). Set `PLAYWRIGHT_MODULE` and `CHROME_PATH` for an external browser installation.
+
+This uses the production topic picker and saved-state normalization with disposable
+books and practice records. It checks chapter/topic mastery bars, help, recent mistakes,
+collection isolation, preserved topic/source identity, filters, session deletion,
+reload, keyboard access, collapsible details, and compact desktop/mobile layouts. It makes no model calls and
+does not touch the desktop app's data. Screenshots go to `/tmp/tokensmith-mastery-ui`.
+
+Run `node tests/ui/practice-history-check.mjs` with `PRACTICE_UI_URL` pointing to
+`/tests/ui/practice.html` (default port 5198) to test the real Practice screen's
+compact action row, View mastery, export download, cancelled/confirmed history clearing, and
+saved mastery after reload. It uses disposable browser data and fake model replies.
+Desktop/mobile screenshots go to `/tmp/tokensmith-practice-history`.
+
+Run `node tests/ui/practice-limits-check.mjs` against the same fixture to check
+passage-based session limits, same-passage prompt history, completion without an
+extra model call, reload, reviewing old feedback, and switching topics. It uses
+disposable one- and six-passage topics on desktop and mobile; unit tests also
+cover ten passages and failed/cancelled requests. Screenshots go to
+`/tmp/tokensmith-practice-limits`.
+
+## First-run and library regression gate
+
+Run `npm run test:setup` after `npm ci` and `npx playwright install chromium`.
+The command builds the app, starts its own temporary Vite server for the browser
+checks, and then exercises the real Electron preload/IPC in a disposable profile.
+On Linux use `xvfb-run -a npm run test:setup`; CI runs both UI suites automatically.
+`CHROME_PATH` can select an installed browser, and `PLAYWRIGHT_MODULE` can select
+an externally managed Playwright module.
+
+The setup fixture uses the production renderer with controlled OS/network replies:
+missing/stopped Ollama, install/start/recheck errors, device recommendations,
+download progress, pause/resume, errors, unverified completion, persistence,
+model deletion recovery, and catalog revision races. It downloads no model weights.
+The native check covers folder cancel/import, pre-model setup, preparation controls,
+close/reopen, delete confirmation/cancel, deleting closed libraries, restart state,
+and preservation of original files. The temporary profile is removed on exit.
+
+Unit and Python tests additionally cover bounded/cancelled catalog retries,
+registry persistence failures, truncated OCR rejection and page-cache resume.
+These deterministic checks do not measure live model accuracy or download speed.
+
+The native gate also runs `library-archive-check.mjs`: `.tokensmith` import/export
+round trips through the real dialogs and IPC, cancellation, malformed-file cleanup,
+independent copy IDs, preserved original documents, and imported Details rendering.
+The fixture uses real SQLite indexes with deterministic embedding vectors.
+
+
+## Cloud-only first library and answer
+
+After building, run `node tests/ui/cloud-onboarding-check.mjs`. This is included in
+`test:setup:native`. It exercises both first-run Add documents and Libraries →
+Create New Library with no installed local models, real Markdown/PDF parsing,
+cloud embeddings, AI chunking, topics, and the first source-backed answer.
+The local provider fixture rejects a bad key, fails topic extraction once, and
+fails an answer once to verify recovery. It uses disposable profiles and fixtures;
+see [testing.md](../../docs/testing.md#cloud-onboarding-regressions) for details.
+
+`node tests/ui/pdf-recovery-check.mjs` extends the native gate with existing-library
+imports: corrupt, empty, encrypted, blank, and scanned PDFs; replacement/OCR retry;
+embedding failures; partial folders and failed updates; shared cloud-key removal
+and reconnection. Generated fixtures and the profile are removed after each run.
+It never downloads OCR models, installs Ollama, or calls a live cloud provider.
+
+For source-mapped desktop coverage, run `npm run test:coverage:ts` followed by
+`npm run test:coverage:desktop`. The report retains the unit/renderer subtotal and
+adds Electron main and cloud-journey renderer execution without counting
+overlapping source lines twice.

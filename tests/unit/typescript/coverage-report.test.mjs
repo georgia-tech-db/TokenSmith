@@ -31,3 +31,29 @@ test('coverage fails closed for empty, invalid, incomplete or unexpected reports
   assert.throws(() => checkInventory(report, paths.slice(1)), /unexpected/)
   assert.throws(() => checkInventory({ files: [...report.files, report.files[0]] }, paths), /mismatch/)
 })
+
+test('desktop reporting keeps the comparable unit/renderer measurement separate', () => {
+  const unit = { 'src/renderer/view.tsx': { lines: { covered: 30, total: 100 } } }
+  const combined = { 'src/renderer/view.tsx': { lines: { covered: 80, total: 100 } } }
+  const python = { files: { 'python_engine/test.py': { summary: { covered_lines: 1, num_statements: 1 } } } }
+  const report = summarizeCoverage(combined, python, unit, true)
+  assert.equal(report.typescript.percent, 80)
+  assert.equal(report.unitRenderer.percent, 30)
+  assert.equal(report.renderer.percent, 80)
+  const text = formatReport(report)
+  assert.match(text, /TypeScript unit \+ renderer suites alone.*30\/100/)
+  assert.match(text, /Desktop execution is merged by source location/)
+  assert.doesNotMatch(text, /Desktop coverage was not collected/)
+})
+
+test('type-only zero-line entries retain inventory without depressing runtime coverage', () => {
+  const report = summarizeCoverage({
+    'src/runtime.ts': { lines: { covered: 1, total: 2 } },
+    'src/types.ts': { lines: { covered: 0, total: 0 } }
+  }, { files: { 'python_engine/test.py': { summary: { covered_lines: 1, num_statements: 1 } } } })
+  assert.equal(report.typescript.percent, 50)
+  checkInventory(report, ['src/runtime.ts', 'src/types.ts', 'python_engine/test.py'])
+  assert.match(formatReport(report), /Type-only modules remain in the inventory with zero executable lines/)
+  assert.match(formatReport(report), /`src\/types.ts` \| 0\/0 \| —/)
+  assert.match(formatReport(report), /Desktop coverage was not collected/)
+})

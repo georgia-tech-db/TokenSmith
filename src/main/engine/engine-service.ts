@@ -11,12 +11,12 @@ import type {
   EngineQuestionSuggestionRequest,
   EngineQuestionSuggestionResponse
 } from '../../shared/engine'
-import type { EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
+import type { EngineAnswerReviewRequest, EngineAnswerReviewResponse, EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
 import { modelWithRememberedRemoteApiKey } from './remote-model-secrets'
-import { resolveRemoteChatQuestion } from './remote-chat-service'
+import { resolveRemoteChatQuestion, reviewRemoteAnswer } from './remote-chat-service'
 import type { ChatSource } from '../../shared/app-state'
 import { generateStudyQuestionSuggestions, listStudyEngines, sendStudyChatMessage } from './study-engine-core'
-import { generateOllamaStudyQuestionSuggestions, resolveOllamaChatQuestion, runOllamaStudyEngine, getOllamaStatus } from './ollama-service'
+import { generateOllamaStudyQuestionSuggestions, resolveOllamaChatQuestion, reviewOllamaAnswer, runOllamaStudyEngine, getOllamaStatus } from './ollama-service'
 import { createAdvancedMathService } from './advanced-math-service'
 import { questionSuggestionMessages, sourceContextBudgetForRequest, studyChatMessages } from './study-chat-format'
 
@@ -54,23 +54,30 @@ export async function sendChatMessage(request: EngineChatRequest, options: Engin
     return response
   }
   request = planned
-  const mathUsed = request.advancedMathPlan?.route === 'math' &&
-    (request.advancedMathEnabled ?? request.applicationSettings?.advancedMathEnabled) === true && !request.answerToSimplify && !request.practiceTask
-  const annotate = (response: EngineChatResponse): EngineChatResponse => mathUsed ? { ...response, advancedMathUsed: true } : response
-  writeTokenSmithLog('chat_request_context', chatRequestLogDetails(request))
+  writeTokenSmithLog('chat_request_context', {
+    requestId: request.requestId,
+    ...chatRequestLogDetails(request)
+  })
 
-  const response = annotate(await sendStudyChatMessage(request, {
+  const response = await sendStudyChatMessage(request, {
     getPythonEngineHealth,
     generateOllamaStudyQuestionSuggestions,
     runOllamaStudyEngine
-  }, { ...options, onAnswer: options.onAnswer ? (answer, followUps) => options.onAnswer!(annotate(answer), followUps) : undefined }))
+  }, options)
 
   writeTokenSmithLog('chat_response_context', {
+    requestId: request.requestId,
     modelName: response.modelName,
     text: response.text,
     sourceCount: response.sources.length,
     sources: response.sources.map(logSource)
   })
+  if (response.latencyTrace) {
+    writeTokenSmithLog('chat_latency_trace', {
+      requestId: request.requestId,
+      trace: response.latencyTrace
+    })
+  }
 
   return response
 }
@@ -87,6 +94,15 @@ const advancedMath = createAdvancedMathService({ resolve: resolveDefaultQuestion
 
 export async function resolveChatQuestion(request: EngineQuestionRewriteRequest, signal?: AbortSignal): Promise<QuestionRewrite> {
   return advancedMath.resolve(request, signal)
+}
+
+// Run the review only when the student requests it.
+export async function reviewAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
+  if (request.model.engine === 'ollama') return reviewOllamaAnswer(request, signal)
+  if (request.model.engine === 'remote') {
+    return reviewRemoteAnswer({ ...request, model: modelWithRememberedRemoteApiKey(request.model) }, signal)
+  }
+  throw new Error('Verify answer requires an Ollama or remote chat model.')
 }
 
 export async function suggestChatQuestions(

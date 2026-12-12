@@ -1,19 +1,21 @@
 import type { LocalModel, ModelRuntimeSettings } from './app-state'
 import type { DeviceCapabilities } from './device-capabilities'
 
-export type GenerationKind = 'answer' | 'starter' | 'follow-ups' | 'simplify' | 'quiz'
+export type GenerationKind = 'answer' | 'starter' | 'follow-ups' | 'simplify' | 'quiz' | 'model-load'
 export interface TimingContext {
   kind: GenerationKind
-  model: LocalModel
+  model: Pick<LocalModel, 'id' | 'name' | 'engine' | 'ollamaBaseUrl' | 'baseUrl' | 'ollamaModelName' | 'remoteModelName' | 'quant' | 'contextLength' | 'inputTokenLimit' | 'role'>
   settings?: ModelRuntimeSettings
   inputChars?: number
   contextual?: boolean
   count?: number
   depth?: string
+  loadContextLength?: number
 }
 export interface TimingSample { key: string; family: string; ms: number; at: number }
 export interface WaitEstimate { expectedMs: number; lowerMs: number; upperMs: number; samples: number }
-export const timingStorageKey = 'tokensmith-generation-timings-v1'
+// Old samples mixed model startup with generation and cannot be separated reliably.
+export const timingStorageKey = 'tokensmith-generation-timings-v2'
 
 // Store opaque configuration keys and durations, never prompts, sources or credentials.
 function fingerprint(value: string): string {
@@ -25,6 +27,10 @@ export function timingKeys(context: TimingContext) {
   const { model, settings, kind } = context
   let endpoint = model.ollamaBaseUrl || model.baseUrl || 'local'
   try { const url = new URL(endpoint); endpoint = url.origin + url.pathname } catch { endpoint = 'local' }
+  if (kind === 'model-load') {
+    const family = fingerprint(JSON.stringify(['load', endpoint, model.ollamaModelName || model.id, model.role]))
+    return { family, key: fingerprint(JSON.stringify([family, context.loadContextLength])) }
+  }
   const family = fingerprint(JSON.stringify([model.engine, endpoint, model.ollamaModelName || model.remoteModelName || model.id, model.quant, kind, settings?.contextLength, settings?.contextLengthMode,
     model.contextLength, model.inputTokenLimit, settings?.maxLength, settings?.thinking, settings?.reasoningMode]))
   const key = fingerprint(JSON.stringify([family, settings?.contextLength, settings?.maxLength, settings?.thinking, settings?.reasoningMode,
@@ -54,11 +60,15 @@ export function estimateWait(context: TimingContext, samples: TimingSample[], de
   // Broad priors, not hardware performance promises. Completed local runs replace these.
   let prior = context.model.engine === 'remote' ? 20_000
     : /26b/.test(modelName) ? 45_000 : /12b/.test(modelName) ? 125_000 : /e4b|4b/.test(modelName) ? 40_000 : 60_000
-  if (context.model.engine !== 'remote' && device && !device.accelerators.some(a => a.runtimeSupport === 'supported')) prior *= 2.5
-  if (context.kind === 'starter' || context.kind === 'follow-ups') prior *= 0.45 * Math.max(0.6, Math.min(2, (context.count ?? 3) / 3))
-  else prior *= Math.max(0.5, Math.min(2, Math.sqrt((context.settings?.maxLength ?? 1536) / 1536)))
-  if (context.settings?.thinking) prior *= 1.7
-  if (context.contextual && context.kind === 'answer') prior *= 1.3
+  if (context.kind === 'model-load') {
+    prior = context.model.role === 'embedder' ? 20_000 : /26b|31b/.test(modelName) ? 50_000 : 35_000
+  } else {
+    if (context.model.engine !== 'remote' && device && !device.accelerators.some(a => a.runtimeSupport === 'supported')) prior *= 2.5
+    if (context.kind === 'starter' || context.kind === 'follow-ups') prior *= 0.45 * Math.max(0.6, Math.min(2, (context.count ?? 3) / 3))
+    else prior *= Math.max(0.5, Math.min(2, Math.sqrt((context.settings?.maxLength ?? 1536) / 1536)))
+    if (context.settings?.thinking) prior *= 1.7
+    if (context.contextual && context.kind === 'answer') prior *= 1.3
+  }
   let expectedMs = prior
   if (history.length) {
     let total = 0, weights = 0
@@ -73,10 +83,20 @@ export function estimateWait(context: TimingContext, samples: TimingSample[], de
 
 export function waitDisplay(estimate: WaitEstimate, elapsedMs: number) {
   const elapsed = Math.max(0, elapsedMs)
-  if (elapsed >= estimate.upperMs) return { overdue: true, fraction: undefined, text: `Taking longer than usual · ${Math.floor(elapsed / 1000)}s elapsed` }
-  const rounded = (ms: number) => Math.max(5, Math.ceil(ms / 5000) * 5)
+  if (elapsed >= estimate.upperMs) return { overdue: true, fraction: undefined, text: `Taking longer than usual · ${formatWaitDuration(elapsed)} elapsed` }
+  const remainingHigh = Math.max(0, estimate.upperMs - elapsed)
+  const unit = remainingHigh >= 3_600_000 ? 3_600_000 : remainingHigh >= 60_000 ? 60_000 : 1000
+  const suffix = unit === 3_600_000 ? 'hr' : unit === 60_000 ? 'min' : 's'
+  const step = unit === 3_600_000 ? .1 : unit === 1000 ? 5 : 1
+  const rounded = (ms: number) => Number(Math.max(step, Math.ceil(ms / unit / step) * step).toFixed(1))
   const low = rounded(estimate.lowerMs - elapsed)
   const high = rounded(estimate.upperMs - elapsed)
   return { overdue: false, fraction: Math.min(0.95, elapsed / estimate.upperMs),
-    text: `About ${low === high ? high : `${low}–${high}`}s left` }
+    text: `About ${low === high ? high : `${low}–${high}`}${suffix === 's' ? '' : ' '}${suffix} left` }
+}
+
+export function formatWaitDuration(ms: number): string {
+  if (ms >= 3_600_000) return `${(ms / 3_600_000).toFixed(1)} hr`
+  if (ms >= 60_000) return `${Math.floor(ms / 60_000)} min`
+  return `${Math.floor(ms / 1000)}s`
 }

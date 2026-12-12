@@ -1,0 +1,50 @@
+{
+  "format": "tokensmith-practice",
+  "version": 1,
+  "id": "pilot-architecture-04-one-week",
+  "revision": "1",
+  "courseId": "pilot-architecture",
+  "title": "Cache conflicts · One-week transfer",
+  "questions": [
+    {
+      "id": "same-capacity-new-layout",
+      "text": "Two initially empty caches each hold four blocks. Cache D is direct-mapped with four lines, indexed by block number modulo 4. Cache S has two sets of two lines each, indexed by block number modulo 2. On a miss, use a free line in the set if available, otherwise evict its least recently used block. Both caches read blocks 0, 4, 1, 0. Predict the final read in each cache and trace where the competing blocks go.",
+      "format": "short_answer",
+      "feedback": "on_completion",
+      "explanation": "D misses because 4 displaced 0 in line 0. S hits because 0 and 4 occupy different ways of set 0. Block 1 goes to set 1 and leaves both blocks resident.",
+      "criteria": [
+        "Traces the 0/4 conflict in D.",
+        "Predicts a final miss in D.",
+        "Places 0 and 4 together in S and identifies that 1 goes to the other set.",
+        "Predicts a final hit in S."
+      ],
+      "concept": {
+        "id": "cache-residency",
+        "title": "Cache conflicts"
+      },
+      "references": [
+        "https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html"
+      ]
+    },
+    {
+      "id": "choose-a-padding-change",
+      "text": "Start with an empty, four-line direct-mapped cache. Each read names a block, and block n maps to line n modulo 4. A loop reads blocks A, B, C, A. Currently A=6, B=10 and C=14. Each proposed layout starts from an empty cache. The first moves only B to block 11. The second moves only A to block 7, including its final read. Which layout makes the final A a hit? Justify both predictions using line contents.",
+      "format": "short_answer",
+      "feedback": "on_completion",
+      "explanation": "Moving only B fails: A and C still map to line 2, so C evicts A. Moving A works: A occupies line 3, while B and C replace one another in line 2. The final read still finds A in line 3.",
+      "criteria": [
+        "For B=11, maps A and C to line 2.",
+        "Predicts a miss because C replaces A.",
+        "For A=7, separates A in line 3 from B and C in line 2.",
+        "Selects the A move and predicts a hit."
+      ],
+      "concept": {
+        "id": "cache-residency",
+        "title": "Cache conflicts"
+      },
+      "references": [
+        "https://www.cs.cornell.edu/courses/cs3410/2026sp/notes/caches.html"
+      ]
+    }
+  ]
+}

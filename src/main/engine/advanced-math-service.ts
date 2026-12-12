@@ -51,8 +51,9 @@ export function createAdvancedMathService(dependencies: Dependencies) {
       suppliedNumbers < 2 && /\b(?:this|these)\b/i.test(request.prompt)
     const needsContext = hasContext && (bucket === 'ambiguous' || bucket === 'math' && suppliedNumbers === 0 ||
       request.resolveContext === true || Boolean(request.selectedPassage) || referencesContext)
-    const resolveReasoning = bucket === 'chat' && reasoningMode(request.modelSettings) === 'auto'
-    const resolution: QuestionRewrite = needsContext || bucket === 'ambiguous' || resolveReasoning
+    // Sourced ordinary questions keep the retrieval rewrite used in regular chat.
+    const resolveChat = bucket === 'chat' && (request.resolveContext || reasoningMode(request.modelSettings) === 'auto')
+    const resolution: QuestionRewrite = needsContext || bucket === 'ambiguous' || resolveChat
       ? await dependencies.resolve({ ...request, messages: needsContext ? request.messages : [], classifyAdvancedMath: bucket === 'ambiguous' }, signal)
       : { mode: 'standalone', query: request.prompt, clarification: '', reasoning: false }
     signal?.throwIfAborted()

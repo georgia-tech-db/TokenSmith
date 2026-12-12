@@ -97,6 +97,28 @@ test('expanded units keep independent evidence boundaries within the model budge
   assert.ok(budget.estimatedPromptTokens + budget.answerReserveTokens + budget.safetyMarginTokens <= budget.modelContextTokens)
 })
 
+test('local answers cite only the sources packed into the final prompt', () => {
+  const request = {
+    ...suggestionRequest(),
+    prompt: 'How do transactions and logging help with recovery?',
+    modelSettings: { contextLength: 8192, maxLength: 1024 },
+    retrievedSources: [
+      { ...databaseSource, context: 'Too large to include. '.repeat(2000) },
+      databaseSource,
+      loggingSource
+    ]
+  }
+  const { messages, sources } = prepareStudyChatMessages(request)
+  assert.match(messages[0].content, /add its exact citation marker/)
+  assert.doesNotMatch(messages.at(-1).content, /Too large|Citation: \[S3\]/)
+  assert.match(messages.at(-1).content, /Citation: \[S1\][\s\S]*Transactions preserve[\s\S]*Citation: \[S2\][\s\S]*Logging records/)
+  assert.deepEqual(sources.map(source => [source.citationId, source.locator]), [[1, 'Page 4'], [2, 'Page 9']])
+
+  const result = answerWithOrderedSources('According to Source 2, logging helps recovery. [S2]', sources)
+  assert.match(result.text, /\[S2\]/)
+  assert.equal(result.sources[0].citationId, 2)
+})
+
 test('sourceContext prefers full chunk context over the short excerpt', () => {
   const context = sourceContext([
     {
@@ -436,9 +458,12 @@ test('questionSuggestionMessages uses follow-up wording once a chat has history'
   assert.match(prompt, /6-12 words/i)
   assert.doesNotMatch(prompt, /first questions/)
   assert.doesNotMatch(prompt, /What part of this usually confuses people/)
+  assert.match(prompt, /What is atomicity\?/)
+  assert.match(prompt, /Atomicity means all-or-nothing execution/)
+  assert.match(prompt, /practice statement may be false/)
 })
 
-test('followUpSuggestionMessages uses only the current question and latest answer', () => {
+test('followUpSuggestionMessages checks the current question and latest answer against source passages', () => {
   const messages = followUpSuggestionMessages({
     prompt: "Isn't contention also a problem in 2Q?",
     answerPrompt: 'Previous question: Why does an operating system use LRU?\nCurrent question: Is contention also a problem?',
@@ -472,7 +497,8 @@ test('followUpSuggestionMessages uses only the current question and latest answe
   assert.match(messages[1].content, /Current question:\nIsn't contention also a problem in 2Q\?/)
   assert.match(messages[1].content, /Latest answer:\nNo\. The answer explains 2Q using FIFO and LRU lists\./)
   assert.doesNotMatch(messages[1].content, /Previous question/)
-  assert.doesNotMatch(messages[1].content, /MRU and scans/)
+  assert.match(messages[1].content, /MRU and scans/)
+  assert.doesNotMatch(messages[1].content, /Older answer about operating systems/)
 })
 
 test('migrates every known default but keeps the initial and custom follow-up prompts independent', () => {
@@ -597,4 +623,45 @@ test('simplification budgets the quoted answer and final task while bounding lon
   assert.match(prompt, /\[truncated\]/)
   assert.match(prompt, /Task: The student has already read the answer/)
   assert.ok(prompt.length < request.answerToSimplify.length)
+})
+
+test('simplifying a saved answer keeps source identity across reordering, trimming and model switches', () => {
+  const { simplerExplanationRequest } = requireTranspiledTs('src/renderer/src/chat-interactions.ts')
+  const request = { ...suggestionRequest(), prompt: 'How does recovery work?', retrievedSources: [databaseSource, loggingSource] }
+  const initial = prepareStudyChatMessages(request)
+  const answer = answerWithOrderedSources('According to Source 2, logging enables recovery. [S2]', initial.sources)
+  const history = [
+    { id: 'q', role: 'user', text: request.prompt },
+    { id: 'a', role: 'assistant', ...answer }
+  ]
+  const simpler = simplerExplanationRequest(history, 'a', { ...request, settings: { application: {} } })
+  const revised = prepareStudyChatMessages(simpler)
+  assert.deepEqual(revised.sources.map(s => [s.citationId, s.locator]), [[2, 'Page 9'], [1, 'Page 4']])
+  assert.match(revised.messages.at(-1).content, /Citation: \[S2\][\s\S]*Logging records[\s\S]*Citation: \[S1\][\s\S]*Transactions preserve/)
+  assert.equal(answerWithOrderedSources('Source 2 says logging enables recovery.', revised.sources).sources[0].locator, 'Page 9')
+
+  const reduced = prepareStudyChatMessages({ ...simpler, retrievedSources: simpler.retrievedSources.map(s =>
+    s.locator === 'Page 9' ? { ...s, context: 'Oversized unit. '.repeat(20000) } : s) })
+  assert.deepEqual(reduced.sources.map(s => [s.citationId, s.locator]), [[1, 'Page 4']])
+  assert.doesNotMatch(reduced.messages.at(-1).content, /Citation: \[S2\]/)
+
+  const onlyLogging = prepareStudyChatMessages({ ...simpler, retrievedSources: [simpler.retrievedSources[0]] })
+  assert.deepEqual(onlyLogging.sources.map(s => [s.citationId, s.locator]), [[2, 'Page 9']])
+  assert.doesNotMatch(onlyLogging.messages.at(-1).content, /Citation: \[S1\]/)
+
+  const remote = prepareStudyChatMessages({ ...simpler, model: { ...ollamaChatModel, engine: 'remote' } })
+  assert.ok(remote.sources.every(s => s.citationId === undefined))
+  assert.doesNotMatch(remote.messages.at(-1).content, /Citation: \[S\d+\]/)
+})
+
+test('unnumbered and duplicate source records cannot take a reserved citation ID', () => {
+  const { sources } = prepareStudyChatMessages({
+    ...suggestionRequest(), prompt: 'How does recovery work?',
+    retrievedSources: [
+      databaseSource,
+      { ...loggingSource, citationId: 1 },
+      { ...databaseSource, citationId: 1, locator: 'Page 12' }
+    ]
+  })
+  assert.deepEqual(sources.map(s => [s.citationId, s.locator]), [[2, 'Page 4'], [1, 'Page 9'], [3, 'Page 12']])
 })

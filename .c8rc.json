@@ -1,18 +1,27 @@
 {
   "all": true,
-  "src": ["src"],
+  "src": [
+    "src"
+  ],
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
     ".coverage-ts-runtime/**"
   ],
-  "exclude": ["**/*.d.ts"],
+  "exclude": [
+    "**/*.d.ts"
+  ],
   "exclude-after-remap": true,
-  "extension": [".ts", ".tsx", ".mjs"],
+  "extension": [
+    ".ts",
+    ".tsx",
+    ".mjs"
+  ],
   "reporter": [
     "text",
     "lcov",
-    "json-summary"
+    "json-summary",
+    "json"
   ],
-  "reports-dir": ".coverage-reports/typescript"
+  "reports-dir": ".coverage-reports/typescript-node"
 }
