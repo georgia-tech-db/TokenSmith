@@ -269,7 +269,7 @@ export async function runRemoteStudyEngine(request: EngineChatRequest, options: 
     details: remoteCompletionDetails(generationPayload)
   })
   const answerTrace = createLatencyTrace([preparationSpan, generationSpan], request.requestId)
-  const answer = answerWithOrderedSources(text, request.retrievedSources ?? [])
+  const answer = answerWithOrderedSources(text, prepared.sources)
   options.signal?.throwIfAborted()
   const hasFollowUps = shouldGenerateFollowUps(runtimeRequest) && followUpSuggestionCount(runtimeRequest) > 0
   options.onAnswer?.({
