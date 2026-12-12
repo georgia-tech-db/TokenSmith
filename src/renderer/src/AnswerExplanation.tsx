@@ -18,7 +18,7 @@ export interface AnswerVerifyControls {
   onOpenSource: (source: ChatSource, sources: ChatSource[]) => void
 }
 
-export function AnswerExplanation({ message, pending, error, errorView, disabled, onSimplify, onReasoning, onPractice, practiceDisabled, onSelectView, verify }: {
+export function AnswerExplanation({ message, pending, error, errorView, disabled, onSimplify, onReasoning, onPractice, practiceDisabled, onSelectView, onOpenCitation, verify }: {
   message: ChatMessage
   pending: boolean
   error?: string
@@ -30,6 +30,7 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
   practiceDisabled?: boolean
   onSelectView: (view: AnswerView) => void
   verify?: AnswerVerifyControls
+  onOpenCitation?: (source: ChatSource) => void
 }) {
   const [planOpen, setPlanOpen] = useState(false)
   const panelId = useId()
@@ -65,7 +66,10 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
         Reasoning
       </button>}
     </div>}
-    <div data-chat-selectable data-chat-message-id={message.id}><MessageText text={displayed.text} /></div>
+    <div data-chat-selectable data-chat-message-id={message.id}>
+      <MessageText text={displayed.text} onOpenCitation={onOpenCitation}
+        citationSources={displayed.sources?.some(source => source.citationId !== undefined) ? displayed.sources : undefined} />
+    </div>
     {!pending && ((!message.simplerExplanation && onSimplify) || onPractice || plan || showVerify) && <div className="answer-simplify-action">
       {showVerify && <button type="button" disabled={disabled || !verify!.onVerify} onClick={verify!.onVerify}
         title={verify!.disabledReason ?? 'Check this answer\'s claims against its sources with the model that wrote it'}>

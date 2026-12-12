@@ -478,6 +478,8 @@ function modelCanEmbed(model: LocalModel) {
   return model.status !== 'needsRuntime' && model.status !== 'missing' && (role === 'embedder' || role === 'both')
 }
 
+const isMacAppStore = () => window.tokensmith?.distribution === 'mas'
+
 function ollamaChatModelId(modelName: string) {
   return `ollama:${modelName.trim().toLowerCase() || recommendedOllamaChatModel}`
 }
@@ -2524,6 +2526,7 @@ function ChatScreen({
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({})
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
   const [pendingConversationId, setPendingConversationId] = useState<string | null>(null)
+  const [answerPreview, setAnswerPreview] = useState('')
   const [isPreparingFollowUps, setIsPreparingFollowUps] = useState(false)
   const foregroundRequestRef = useRef<string | null>(null)
   const stopStarterRef = useRef<(() => void) | null>(null)
@@ -2539,6 +2542,7 @@ function ChatScreen({
       void window.tokensmith?.cancelChatRequest?.(id).catch(() => {})
       foregroundRequestRef.current = null
     }
+    setAnswerPreview('')
     setIsPreparingFollowUps(false)
   }
   function beginForeground(kind: GenerationKind, label: string, inputChars = 0, runtimeSettings = selectedModelSettings) {
@@ -3370,6 +3374,10 @@ function ChatScreen({
       )
     }
 
+    if (isMacAppStore()) {
+      return <div className="chat-setup-action"><button className="model-action-button" type="button" disabled={isBusy} onClick={refreshOllamaStatus}>Recheck connection</button></div>
+    }
+
     if (isBusy) {
       return (
         <div className="chat-setup-action">
@@ -3545,6 +3553,27 @@ function ChatScreen({
       return null
     }
 
+    if (isMacAppStore()) {
+      return <section className="chat-setup-card chat-setup-mas" aria-label="Model setup">
+        <div className="chat-setup-header"><div className="chat-setup-heading">
+          <h2>Setup TokenSmith</h2><p>Choose cloud models or connect to Ollama. Ollama is optional.</p>
+        </div><button className="chat-setup-dismiss" type="button" onClick={onDismissSetupCard} aria-label="Hide setup guide"><X size={18} /></button></div>
+        <div className="chat-setup-steps">
+          <div className="chat-setup-step">{renderSetupStepNumber(1, Boolean(readyChatModel && readyEmbeddingModel))}
+            <div className="chat-setup-copy"><strong>Connect your models</strong><span>Choose a chat model and an embedding model for document search. Both can use a cloud provider.</span></div>
+            <button className="model-action-button" type="button" onClick={() => onConnectCloud()}>Connect a cloud model</button>
+          </div>
+          <div className="chat-setup-step">{renderSetupStepNumber(2, hasReadyMaterials)}
+            <div className="chat-setup-copy"><strong>Documents</strong></div>{renderDocumentSetupAction()}
+          </div>
+        </div>
+        <div className="cloud-generator-entry chat-setup-connect"><div><strong>Optional Ollama connection</strong>
+          <p>Connect models from an Ollama server you already run. Manage Ollama and its models outside TokenSmith.</p></div>
+          <button className="secondary-action" type="button" onClick={onManageModels}>Connect Ollama models</button>
+        </div>
+      </section>
+    }
+
     return (
       <section className="chat-setup-card" aria-label="Model setup">
         <div className="chat-setup-header">
@@ -3622,17 +3651,21 @@ function ChatScreen({
     if (sourcePreview.open(requestId, sources, question)) setMaterialsOpen(true)
   }
 
-  function handleOpenSource(source: ChatSource) {
+  function showSourcePassage(source: ChatSource, sources: ChatSource[], question?: string) {
     reader.close()
     setSourceTrayError(null)
+    sourcePreview.select(source, sources, question)
+    setMaterialsOpen(true)
+  }
+
+  function handleOpenSource(source: ChatSource) {
     const sources = isPending ? pendingSources : selectedSourceMessage ? answerForDisplay(selectedSourceMessage).sources ?? [] : []
     const answer = isPending && pendingExplanationId
       ? activeConversation.messages.find(message => message.id === pendingExplanationId) : selectedSourceMessage
     const question = isPending && !pendingExplanationId
       ? activeConversation.messages.slice().reverse().find(message => message.role === 'user')?.text
       : questionForSourceAnswer(activeConversation.messages, answer)
-    sourcePreview.select(source, sources, question)
-    setMaterialsOpen(true)
+    showSourcePassage(source, sources, question)
   }
 
   function openReviewSource(answer: ChatMessage, source: ChatSource, sources: ChatSource[]) {
@@ -3815,6 +3848,25 @@ function ChatScreen({
     let rewrittenRequest: EngineChatRequest | undefined
     let clarificationReply: EngineChatResponse | undefined
     let clientLatencySpans: LatencySpan[] = []
+    let partialAnswer = ''
+    let previewFrame: number | undefined
+    let answerPublished = false
+
+    function cancelPreviewFrame() {
+      if (previewFrame === undefined) return
+      window.cancelAnimationFrame(previewFrame)
+      previewFrame = undefined
+    }
+
+    function onAnswerDelta(text: string) {
+      if (requestSequenceRef.current !== requestSequence || answerPublished) return
+      partialAnswer += text
+      // Coalesce tokens from the same frame before parsing the Markdown again.
+      previewFrame ??= window.requestAnimationFrame(() => {
+        previewFrame = undefined
+        if (requestSequenceRef.current === requestSequence && !answerPublished) setAnswerPreview(partialAnswer)
+      })
+    }
 
     try {
       if (window.tokensmith && (documentScope.length > 0 || activeConversation.practiceReference)) {
@@ -3883,6 +3935,9 @@ function ChatScreen({
       let answerDurationMs: number | undefined
       function publishAnswer(reply: EngineChatResponse) {
         if (requestSequenceRef.current !== requestSequence) return
+        answerPublished = true
+        cancelPreviewFrame()
+        setAnswerPreview('')
         sourcePreview.finish(progressId)
         const latencyTrace = combineLatencyTrace(progressId, clientLatencySpans, reply.latencyTrace)
         const assistantMessage: ChatMessage = {
@@ -3947,7 +4002,7 @@ function ChatScreen({
         } else {
           progress.finish(progressId, 'Answer ready')
         }
-      })
+      }, selectedModel.engine === 'ollama' ? onAnswerDelta : undefined)
 
       if (requestSequenceRef.current !== requestSequence) return
       answerDurationMs ??= Math.max(0, Math.round(performance.now() - responseStartedAt))
@@ -3962,8 +4017,10 @@ function ChatScreen({
       setChatFailure({ modelId: selectedModel.id, ...classifyFailure(error, selectedModel.engine === 'remote' ? 'cloud-chat' : 'local-chat') })
       setChatError(readableErrorMessage(error, 'Chat request failed.'))
     } finally {
+      cancelPreviewFrame()
       sourcePreview.finish(progressId)
       if (requestSequenceRef.current === requestSequence) {
+        setAnswerPreview('')
         foregroundRequestRef.current = null
         setIsPreparingFollowUps(false)
         setPendingConversationId(null)
@@ -4053,6 +4110,11 @@ function ChatScreen({
                       }
                     })()}
                     onSelectFollowUp={handleUseFollowUpSuggestion} onWriteFollowUp={() => composerInputRef.current?.focus()}
+                    onOpenCitation={source => {
+                      setFocusedAnswerId(message.id)
+                      showSourcePassage(source, answerForDisplay(message).sources ?? [],
+                        questionForSourceAnswer(activeConversation.messages, message))
+                    }}
                     onToggleSources={() => {
                       setFocusedAnswerId(message.id)
                       sourcePreview.dismiss()
@@ -4062,6 +4124,15 @@ function ChatScreen({
                   />
                 )
               )
+            )}
+            {isPending && answerPreview.trim() && (
+              <article className="message-row" aria-label="Streaming answer" aria-busy="true">
+                <MessageAvatar role="assistant" />
+                <div>
+                  <h3>TokenSmith</h3>
+                  <MessageText text={answerPreview} citationSources={[]} />
+                </div>
+              </article>
             )}
             {activeConversation.practiceReference && activeConversation.messages.filter(message => message.role === 'user').length === 1 &&
               <PracticeChatSuggestions key={activeConversation.id} conversation={activeConversation} model={selectedModel}
@@ -4403,7 +4474,8 @@ function AssistantMessage({
   onSelectFollowUp,
   onWriteFollowUp,
   onToggleSources,
-  verify
+  verify,
+  onOpenCitation
 }: {
   expanded: boolean
   message: ChatMessage
@@ -4421,6 +4493,7 @@ function AssistantMessage({
   onSelectFollowUp: (suggestion: string) => void
   onToggleSources: () => void
   verify?: AnswerVerifyControls
+  onOpenCitation: (source: ChatSource) => void
 }) {
   const displayed = answerForDisplay(message)
   const sources = showSources ? displayed.sources ?? [] : []
@@ -4445,7 +4518,8 @@ function AssistantMessage({
         )}
         <AnswerExplanation message={message} pending={explanationPending} error={explanationError}
           errorView={explanationErrorView} disabled={suggestionsDisabled} onSimplify={onExplainSimpler}
-          onReasoning={onTryReasoning} onPractice={onPractice} practiceDisabled={practiceDisabled} onSelectView={onSelectExplanationView} verify={verify} />
+          onReasoning={onTryReasoning} onPractice={onPractice} practiceDisabled={practiceDisabled}
+          onSelectView={onSelectExplanationView} verify={verify} onOpenCitation={showSources ? onOpenCitation : undefined} />
         {suggestions.length > 0 && (
           <section className="follow-up-section" aria-label="Suggested follow-up questions">
             <div className="follow-up-title">
@@ -5490,6 +5564,10 @@ function ModelsScreen({
     const progress = model?.download
     const isOllama = model?.engine === 'ollama'
 
+    if (isMacAppStore() && isOllama && model?.status !== 'ready') {
+      return <aside className="model-action-box"><small>Reconnect this model through your Ollama server.</small><button className="model-action-button" type="button" onClick={() => handleRemoveModel(model!)}>Disconnect</button></aside>
+    }
+
     if (model?.status === 'downloading' && filename && isOllama) {
       return (
         <aside className="model-action-box">
@@ -5518,7 +5596,7 @@ function ModelsScreen({
           {model && canRemoveModel(model) && (
             <button className="model-action-button is-danger" type="button" onClick={() => handleRemoveModel(model)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Remove</span>
+              <span>{isMacAppStore() && isOllama ? 'Disconnect' : 'Remove'}</span>
             </button>
           )}
           {renderDownloadProgress(progress)}
@@ -5544,7 +5622,7 @@ function ModelsScreen({
           {canRemoveModel(model) && (
             <button className="model-action-button is-danger" type="button" onClick={() => handleRemoveModel(model)}>
               <Trash2 size={16} aria-hidden="true" />
-              <span>Remove</span>
+              <span>{isMacAppStore() && isOllama ? 'Disconnect' : 'Remove'}</span>
             </button>
           )}
           <small>
@@ -5743,6 +5821,21 @@ function ModelsScreen({
   }
 
   function renderOllamaExplore() {
+    if (isMacAppStore()) {
+      return <>
+        <p className="model-explore-copy">Ollama is optional. Connect to models on your running local Ollama server. Manage the server and its models outside TokenSmith.</p>
+        <button className="model-action-button" type="button" onClick={refreshOllamaModels} disabled={ollamaStatusState === 'checking'}>Refresh Ollama</button>
+        {!ollamaStatus?.running && <p className="model-explore-copy">No Ollama connection. You can use cloud models instead.</p>}
+        {ollamaError && <p className="inline-error">{ollamaError}</p>}
+        <label>Use Ollama models for <select aria-label="Ollama model type" value={ollamaDraftRole}
+          onChange={event => handleOllamaDraftRoleChange(event.target.value as LocalModelRole)}>
+          <option value="generator">Chat</option><option value="embedder">Embeddings</option>
+        </select></label>
+        <div className="model-list">{(ollamaStatus?.models ?? []).map(modelInfo => renderOllamaModelCard({
+          modelInfo, modelName: modelInfo.name, role: ollamaDraftRole
+        }))}</div>
+      </>
+    }
     const modelCards = [
       {
         modelName: recommendedOllamaEmbeddingModel,

@@ -10,6 +10,8 @@ const tokenSmithBridge: TokenSmithBridge = {
   },
   getModelContextMetadata: (model) => ipcRenderer.invoke('models:context-metadata', model),
   platform: process.platform,
+  // Sandboxed preloads expose a limited process object; ask the main process.
+  distribution: ipcRenderer.sendSync('app:distribution'),
   getAppVersion: () => ipcRenderer.invoke('app:get-version') as Promise<string>,
   getDeviceCapabilities: () =>
     ipcRenderer.invoke('device:capabilities') as Promise<
@@ -28,15 +30,22 @@ const tokenSmithBridge: TokenSmithBridge = {
     ipcRenderer.invoke('engine:review-answer', request) as Promise<
       Awaited<ReturnType<TokenSmithBridge['reviewAnswer']>>
     >,
-  sendChatMessage: async (request, onAnswer) => {
+  sendChatMessage: async (request, onAnswer, onAnswerDelta) => {
     const listener = (_event: IpcRendererEvent, requestId: string, answer: Parameters<NonNullable<typeof onAnswer>>[0], hasFollowUps: boolean) => {
       if (requestId === request.requestId) onAnswer?.(answer, hasFollowUps)
     }
-    if (onAnswer && request.requestId) ipcRenderer.on('engine:answer-ready', listener)
+    const deltaListener = (_event: IpcRendererEvent, requestId: string, text: string) => {
+      if (requestId === request.requestId) onAnswerDelta?.(text)
+    }
+    const streamAnswer = Boolean(request.requestId && onAnswerDelta)
+    const hasAnswerListener = Boolean(request.requestId && onAnswer)
+    if (hasAnswerListener) ipcRenderer.on('engine:answer-ready', listener)
+    if (streamAnswer) ipcRenderer.on('engine:answer-delta', deltaListener)
     try {
-      return await ipcRenderer.invoke('engine:chat', request)
+      return await ipcRenderer.invoke('engine:chat', request, streamAnswer)
     } finally {
-      ipcRenderer.off('engine:answer-ready', listener)
+      if (hasAnswerListener) ipcRenderer.off('engine:answer-ready', listener)
+      if (streamAnswer) ipcRenderer.off('engine:answer-delta', deltaListener)
     }
   },
   cancelChatRequest: requestId => ipcRenderer.invoke('engine:cancel-chat', requestId),
