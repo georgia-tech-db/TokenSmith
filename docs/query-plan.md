@@ -10,6 +10,10 @@ Older answers without a trace have no query-plan action.
 
 - **Answer ready in** is the existing elapsed response time up to the answer
   appearing. It includes time outside instrumented stages.
+- The summary names the longest measured top-level stage. If follow-up
+  suggestions took the longest, it shows their time as work after the answer.
+  **More details** reveals totals and the stacked bar. **Show stage breakdown** independently reveals
+  individual stages, stage guides, and the raw trace.
 - **Measured stages** sums the recorded top-level durations, including follow-up
   suggestions that may finish after the answer appears. Child durations are
   breakdowns of their parent; they are never added to the total again.
@@ -18,6 +22,7 @@ Older answers without a trace have no query-plan action.
   parent time unattributed.
 - Stage guides describe the work. The raw execution trace is optional text,
   rendered without HTML interpretation.
+- Detailed metrics and the stage breakdown stay collapsed by default.
 - An answer can show a partial plan while suggestions are still running. The
   final response updates that same answer and its persisted trace. Failed
   suggestions retain the successful answer and record an error stage.
