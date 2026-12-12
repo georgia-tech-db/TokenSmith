@@ -133,14 +133,7 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
   const allDescriptionsOpen = allStageKeys.length > 0 && allStageKeys.every((key) => expandedDescriptions.has(key))
   const detailsId = `${panelId}-details`
   const breakdownId = `${panelId}-breakdown`
-  const slowestLabel = breakdown.bottleneck?.substageLabel ?? breakdown.bottleneck?.label
-  const slowestDuration = breakdown.bottleneck?.substageDurationLabel ?? breakdown.bottleneck?.durationLabel
-  const summaryLines = [
-    hasAnswerTime ? `Answer ready in ${formatDuration(answerReadyMs!)}.` : `Measured stages took ${breakdown.totalDurationLabel}.`,
-    ...(slowestLabel && slowestDuration ? [
-      `Slowest part: ${slowestLabel} (${slowestDuration}).`
-    ] : [])
-  ]
+  const { bottleneck } = breakdown
 
   function toggleDescription(key: string) {
     setExpandedDescriptions((current) => {
@@ -163,7 +156,14 @@ export function QueryPlanPanel({ plan, panelId, answerReadyMs }: {
       <div className="query-plan-body" id={panelId} role="region" aria-label="Query plan">
         <div className="query-plan-top-row">
           <div className="query-plan-summary" aria-label="Query plan summary">
-            {summaryLines.map((line) => <p key={line}>{line}</p>)}
+            <p>{hasAnswerTime
+              ? `Answer ready in ${formatDuration(answerReadyMs)}.`
+              : `Measured stages took ${breakdown.totalDurationLabel}.`}</p>
+            {bottleneck && (
+              <p>{bottleneck.stage === 'Follow-up suggestions'
+                ? `Follow-up suggestions took ${formatDuration(bottleneck.durationMs)} after the answer.`
+                : `${bottleneck.label} took the longest (${formatDuration(bottleneck.durationMs)}).`}</p>
+            )}
           </div>
           <button type="button" className="query-plan-disclosure-btn" aria-expanded={detailsOpen} aria-controls={detailsId}
             onClick={() => setDetailsOpen((value) => !value)}>
