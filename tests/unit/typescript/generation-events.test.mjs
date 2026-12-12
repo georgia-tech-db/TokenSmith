@@ -96,6 +96,7 @@ test('Ollama streams only answer text and publishes the combined answer after th
     const input = JSON.parse(options.body)
     streamFlags.push(input.stream)
     if (input.options.num_predict === 1) return Response.json({ prompt_eval_count: 1500 })
+    assert.match(input.messages.at(-1).content, /Citation: \[S1\][\s\S]*Atomicity is all or nothing/)
     return new Response(new ReadableStream({ start: controller => {
       body = controller
       const first = encoder.encode('{"message":{"thinking":"Hidden reasoning."}}\n{"message":{"content":"한글"}}\n')
@@ -113,11 +114,12 @@ test('Ollama streams only answer text and publishes the combined answer after th
     await firstDelta.promise
     assert.deepEqual(deltas, ['한글'])
     assert.equal(answer, undefined)
-    body.enqueue(encoder.encode('{"message":{"content":" answer."}}\n{"done":true,"done_reason":"stop","eval_count":4}'))
+    body.enqueue(encoder.encode('{"message":{"content":" answer. [S1]"}}\n{"done":true,"done_reason":"stop","eval_count":4}'))
     body.close()
     const final = await result
-    assert.equal(final.text, '한글 answer.')
-    assert.deepEqual(final.sources, sources)
+    assert.equal(final.text, '한글 answer. [S1]')
+    assert.deepEqual(final.sources, [{ ...sources[0], citationId: 1 }])
+    assert.deepEqual(answer.sources, final.sources)
     assert.deepEqual(streamFlags, [false, true])
     assert.equal(final.latencyTrace.spans[1].details.generated_tokens, 4)
     assert.ok(final.latencyTrace.spans[1].details.first_answer_text_ms >= 0)
