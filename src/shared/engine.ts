@@ -64,6 +64,7 @@ export interface EngineChatRequest {
 export interface EngineRunOptions {
   signal?: AbortSignal
   onAnswer?: (answer: EngineChatResponse, hasFollowUps: boolean) => void
+  onAnswerDelta?: (text: string) => void
 }
 
 export interface EngineChatResponse {

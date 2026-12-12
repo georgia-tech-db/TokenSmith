@@ -56,13 +56,15 @@ export interface TokenSmithBridge {
   loadTopicInventory: (collectionId: string) => Promise<import('./topic-inventory').TopicInventory | null>
   getModelContextMetadata: (model: LocalModel) => Promise<import('./model-context').ModelContextMetadata>
   platform: string
+  distribution?: 'direct' | 'mas'
   getAppVersion: () => Promise<string>
   getDeviceCapabilities: () => Promise<DeviceCapabilities>
   getLogFile: () => Promise<TokenSmithLogFile>
   loadAppState: () => Promise<AppStateSnapshot | null>
   saveAppState: (state: AppStateSnapshot) => Promise<AppStateSnapshot>
   listEngines: () => Promise<EngineInfo[]>
-  sendChatMessage: (request: EngineChatRequest, onAnswer?: (answer: EngineChatResponse, hasFollowUps: boolean) => void) => Promise<EngineChatResponse>
+  sendChatMessage: (request: EngineChatRequest, onAnswer?: (answer: EngineChatResponse, hasFollowUps: boolean) => void,
+    onAnswerDelta?: (text: string) => void) => Promise<EngineChatResponse>
   cancelChatRequest: (requestId: string) => Promise<void>
   resolveChatQuestion: (request: EngineQuestionRewriteRequest) => Promise<QuestionRewrite>
   suggestChatQuestions: (requestId: string, request: EngineQuestionSuggestionRequest) => Promise<EngineQuestionSuggestionResponse>
