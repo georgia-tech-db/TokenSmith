@@ -81,3 +81,96 @@ for (const [engine, run] of [['ollama', runOllamaStudyEngine], ['remote', runRem
     } finally {globalThis.fetch=saved}
   })
 }
+
+test('Ollama streams only answer text and publishes the combined answer after the final event', async () => {
+  const saved = globalThis.fetch
+  const firstDelta = deferred()
+  const encoder = new TextEncoder()
+  const deltas = []
+  const streamFlags = []
+  let body
+  let answer
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/show')) return Response.json({})
+    const input = JSON.parse(options.body)
+    streamFlags.push(input.stream)
+    if (input.options.num_predict === 1) return Response.json({ prompt_eval_count: 1500 })
+    return new Response(new ReadableStream({ start: controller => {
+      body = controller
+      const first = encoder.encode('{"message":{"thinking":"Hidden reasoning."}}\n{"message":{"content":"한글"}}\n')
+      const split = first.length - 6
+      body.enqueue(first.slice(0, split))
+      body.enqueue(first.slice(split))
+    } }))
+  }
+  try {
+    const input = { ...request('ollama'), applicationSettings: { suggestionMode: 'off' } }
+    const result = runOllamaStudyEngine(input, {
+      onAnswer: value => { answer = value },
+      onAnswerDelta: text => { deltas.push(text); firstDelta.resolve() }
+    })
+    await firstDelta.promise
+    assert.deepEqual(deltas, ['한글'])
+    assert.equal(answer, undefined)
+    body.enqueue(encoder.encode('{"message":{"content":" answer."}}\n{"done":true,"done_reason":"stop","eval_count":4}'))
+    body.close()
+    const final = await result
+    assert.equal(final.text, '한글 answer.')
+    assert.deepEqual(final.sources, sources)
+    assert.deepEqual(streamFlags, [false, true])
+    assert.equal(final.latencyTrace.spans[1].details.generated_tokens, 4)
+    assert.ok(final.latencyTrace.spans[1].details.first_answer_text_ms >= 0)
+  } finally { globalThis.fetch = saved }
+})
+
+test('Ollama aborts a partial stream without publishing an answer', async () => {
+  const saved = globalThis.fetch
+  const firstDelta = deferred()
+  const controller = new AbortController()
+  let answer
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/show')) return Response.json({})
+    if (!JSON.parse(options.body).stream) return Response.json({ prompt_eval_count: 1500 })
+    return new Response(new ReadableStream({ start: body => {
+      body.enqueue(new TextEncoder().encode('{"message":{"content":"Partial answer"}}\n'))
+      options.signal.addEventListener('abort', () => body.error(options.signal.reason), { once: true })
+    } }))
+  }
+  try {
+    const result = runOllamaStudyEngine(request('ollama'), {
+      signal: controller.signal,
+      onAnswer: value => { answer = value },
+      onAnswerDelta: () => firstDelta.resolve()
+    })
+    const rejected = assert.rejects(result, /abort/i)
+    await firstDelta.promise
+    controller.abort()
+    await rejected
+    assert.equal(answer, undefined)
+  } finally { globalThis.fetch = saved }
+})
+
+for (const [failure, tail, code] of [
+  ['a closed stream with no final event', '', 'TS-MODEL-006'],
+  ['an invalid response event', 'null\n', 'TS-MODEL-006'],
+  ['an in-stream model error', '{"error":"model requires more system memory"}\n', 'TS-MODEL-004']
+]) {
+  test(`Ollama discards the partial answer after ${failure}`, async () => {
+    const saved = globalThis.fetch
+    const deltas = []
+    let published = false
+    globalThis.fetch = async (url, options) => {
+      if (url.endsWith('/show')) return Response.json({})
+      if (!JSON.parse(options.body).stream) return Response.json({ prompt_eval_count: 1500 })
+      return new Response('{"message":{"content":"Partial answer"}}\n' + tail)
+    }
+    try {
+      await assert.rejects(runOllamaStudyEngine(request('ollama'), {
+        onAnswer: () => { published = true },
+        onAnswerDelta: text => deltas.push(text)
+      }), new RegExp(code))
+      assert.deepEqual(deltas, ['Partial answer'])
+      assert.equal(published, false)
+    } finally { globalThis.fetch = saved }
+  })
+}
