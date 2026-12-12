@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 15020/19778 | 75.9% |
-| Renderer only (included above) | 6329/9886 | 64.0% |
-| TypeScript unit + renderer suites alone | 12767/19778 | 64.6% |
+| Frontend / Electron (TypeScript / TSX) | 15211/19801 | 76.8% |
+| Renderer only (included above) | 6520/9909 | 65.8% |
+| TypeScript unit + renderer suites alone | 12958/19801 | 65.4% |
 | Backend (Python) | 2902/3229 | 89.9% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -104,7 +104,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/PracticeTopicPicker.tsx` | 168/183 | 91.8% |
 | `src/renderer/src/PreparationModels.tsx` | 66/66 | 100.0% |
 | `src/renderer/src/PreparationProgressText.tsx` | 14/14 | 100.0% |
-| `src/renderer/src/QueryPlanPanel.tsx` | 4/206 | 1.9% |
+| `src/renderer/src/QueryPlanPanel.tsx` | 195/229 | 85.2% |
 | `src/renderer/src/QuestionEditor.tsx` | 4/53 | 7.5% |
 | `src/renderer/src/RecoveryNotice.tsx` | 34/34 | 100.0% |
 | `src/renderer/src/remark-model-math.ts` | 128/128 | 100.0% |
@@ -172,6 +172,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 5b3c44b7f8b567d430b1032c26a81d3986b46823
+Measured commit: add08d80f611af9ef5318a0c5670b6682bddcac6
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49018540913)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49019357221)
