@@ -35,14 +35,6 @@ test('early-answer IPC is scoped to its request and listeners are removed on suc
   assert.equal(fixture.listeners.get('engine:answer-ready').size,0)
 })
 
-test('legacy callers without early-answer callbacks still use the final result', async () => {
-  const fixture=bridgeFixture()
-  const pending=fixture.bridge.sendChatMessage({requestId:'legacy'})
-  assert.equal(fixture.listeners.has('engine:answer-ready'),false)
-  fixture.pending.get('legacy').resolve({text:'Done'})
-  assert.equal((await pending).text,'Done')
-})
-
 test('streaming deltas are routed to the matching request and removed on completion', async () => {
   const fixture = bridgeFixture()
   const seen = []
@@ -57,4 +49,12 @@ test('streaming deltas are routed to the matching request and removed on complet
   assert.equal((await pending).text, 'first text')
   assert.deepEqual(seen, ['first text'])
   assert.equal(listeners.size, 0)
+})
+
+test('legacy callers without early-answer callbacks still use the final result', async () => {
+  const fixture=bridgeFixture()
+  const pending=fixture.bridge.sendChatMessage({requestId:'legacy'})
+  assert.equal(fixture.listeners.has('engine:answer-ready'),false)
+  fixture.pending.get('legacy').resolve({text:'Done'})
+  assert.equal((await pending).text,'Done')
 })

@@ -23,7 +23,8 @@ Older answers without a trace have no query-plan action.
   suggestions retain the successful answer and record an error stage.
 
 These are application pipeline timings, not a database optimizer's SQL plan.
-No time to first token is reported: the current answer path is non-streaming.
+For streamed Ollama answers, the generation trace records `first_answer_text_ms`
+from the start of generation until the first nonblank answer text arrives.
 
 ## Implementation
 
