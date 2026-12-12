@@ -227,7 +227,10 @@ for (const [failure, code] of [
   const [first, retry] = f.bridge.sendChatMessage.mock.calls.map(call => call[0])
   expect(retry).toMatchObject({ prompt: first.prompt, retrievedSources: first.retrievedSources, model: { id: 'alternate' } })
   expect(f.bridge.indexMaterial).toHaveBeenCalledOnce()
-  expect(f.state().conversations.find((c: { messages: unknown[] }) => c.messages.length)?.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant'])
+  await waitFor(() => {
+    const saved = f.state().conversations.find((c: { messages: unknown[] }) => c.messages.length)
+    expect(saved?.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant'])
+  })
 })
 
 })

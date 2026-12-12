@@ -147,6 +147,8 @@ export type MessageRole = 'user' | 'assistant'
 
 export interface ChatSource {
   citationId?: number
+  // Exact text if the generator clipped this source. Null records a whole passage. Older answers omit it.
+  promptText?: string | null
   collectionRevision?: string
   title: string
   locator: string
@@ -198,6 +200,7 @@ export interface AnswerReasoning {
 export type AnswerView = 'original' | 'simple' | 'reasoning'
 
 export interface AnswerVariant {
+  modelId?: string
   text: string
   sources: ChatSource[]
   responseDurationMs: number
@@ -205,6 +208,39 @@ export interface AnswerVariant {
   followUpSuggestions?: string[]
   followUpError?: string
   latencyTrace?: LatencyTrace
+}
+
+export type ReviewVerdict = 'supported' | 'contradicted' | 'unsupported' | 'background' | 'unchecked'
+
+export interface ReviewClaim {
+  claim: string
+  verdict: ReviewVerdict
+  // 1-based numbers into the passages the answer was given (its displayed sources).
+  passages: number[]
+  // The reviewer's quote from those passages, checked to appear in them.
+  evidence?: string
+  note: string
+  // A support score in (0, 1) from the confidence pass: 1 - P(no) from the one-call
+  // check, or, for gemma4:e4b, the combined score (answer-review.ts), which equals 0.5
+  // at its cutoff. A disagreement with the passage-based verdict is shown separately.
+  supportedConfidence?: number
+}
+
+// A second pass by a generator model over one displayed answer. It is a review,
+// not a correctness guarantee: the same model can repeat its own mistakes.
+export interface AnswerReview {
+  totalSentences?: number
+  claims: ReviewClaim[]
+  missingAssumptions: string[]
+  correctedExplanation?: string
+  // The sources the review was given, in the order its passage numbers refer to.
+  sources: ChatSource[]
+  modelId: string
+  modelName: string
+  // True when the reviewing model is the one that wrote the answer.
+  sameModel: boolean
+  durationMs: number
+  createdAt: string
 }
 
 export interface ChatMessage {
@@ -226,10 +262,14 @@ export interface ChatMessage {
     referenceExchange?: { question: string; answer: string }
     modelSettings?: ModelRuntimeSettings
     applicationSettings?: ApplicationSettings
+    // The model that wrote this answer, so Verify answer can reuse it.
+    modelId?: string
   }
   simplerExplanation?: AnswerVariant
   reasoningAnswer?: AnswerVariant
   explanationView?: AnswerView
+  // One review per answer version, since each version is a different text.
+  answerReviews?: Partial<Record<AnswerView, AnswerReview>>
   responseDurationMs?: number
   followUpSuggestions?: string[]
   followUpError?: string

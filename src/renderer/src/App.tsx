@@ -36,13 +36,13 @@ import { MarkdownSourceViewer } from './MarkdownSourceViewer'
 import { ConversationViewport } from './ConversationViewport'
 import { QuestionEditor } from './QuestionEditor'
 import { normalizeEmbeddingGpuEnabled } from '@shared/embedding-settings'
-import { canExplainSimpler, canRetryWithReasoning, reasoningRetryRequest, replaceQuestion, simplerExplanationRequest, type ChatDraft } from './chat-interactions'
+import { answerReviewRequest, canExplainSimpler, canRetryWithReasoning, canVerifyAnswer, displayedAnswerView, reasoningRetryRequest, replaceQuestion, reviewModelFor, simplerExplanationRequest, type ChatDraft } from './chat-interactions'
 import { SelectedPassagePreview } from './SelectedPassagePreview'
 import './chat-interactions.css'
 import { ThemePicker } from './ThemePicker'
 import { ChatModelPicker } from './ChatModelPicker'
 import { ChatDepthPicker } from './ChatDepthPicker'
-import { AnswerExplanation } from './AnswerExplanation'
+import { AnswerExplanation, type AnswerVerifyControls } from './AnswerExplanation'
 import { answerForDisplay } from '../../shared/study-chat-pipeline'
 import { CloudGeneratorDialog } from './CloudGeneratorDialog'
 import { answerModel, isAnswerModel, migrateConversationModels, selectStudyModel, studyModelTarget, type ModelSelectionTarget } from '@shared/chat-model-selection'
@@ -53,6 +53,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url'
 import type { PDFDocumentProxy, TextItem } from 'pdfjs-dist/types/src/display/api'
 import type {
   ApplicationSettings,
+  AnswerReview,
   AnswerView,
   AppStateSnapshot,
   ChatMessage,
@@ -2560,6 +2561,8 @@ function ChatScreen({
   const [pendingExplanationId, setPendingExplanationId] = useState<string | null>(null)
   const [explanationError, setExplanationError] = useState<{ answerId: string; text: string; view: AnswerView } | null>(null)
   const explanationInFlightRef = useRef(false)
+  const [reviewPending, setReviewPending] = useState<{ answerId: string; view: AnswerView; requestId: string } | null>(null)
+  const [reviewError, setReviewError] = useState<{ answerId: string; view: AnswerView; text: string } | null>(null)
   const [pendingSources, setPendingSources] = useState<ChatSource[]>([])
   const [modelPickerRequest, openModelPicker] = useState(0)
   const [chatFailure, setChatFailure] = useState<AppFailure>()
@@ -3665,6 +3668,13 @@ function ChatScreen({
     showSourcePassage(source, sources, question)
   }
 
+  function openReviewSource(answer: ChatMessage, source: ChatSource, sources: ChatSource[]) {
+    reader.close()
+    setSourceTrayError(null)
+    sourcePreview.select(source, sources, questionForSourceAnswer(activeConversation.messages, answer))
+    setMaterialsOpen(true)
+  }
+
   function selectExplanationView(answerId: string, view: AnswerView) {
     onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
       conversation.id === activeConversation.id ? { ...conversation, messages: conversation.messages.map(message =>
@@ -3703,7 +3713,7 @@ function ChatScreen({
         responseDurationMs ??= Math.max(0, Math.round(performance.now() - responseStartedAt))
         sourcePreview.finish(progressId)
         const latencyTrace = combineLatencyTrace(progressId, undefined, reply.latencyTrace)
-        const variant = { text: reply.text, sources: reply.sources, responseDurationMs,
+        const variant = { modelId: request.model.id, text: reply.text, sources: reply.sources, responseDurationMs,
           reasoning: reply.reasoning, followUpSuggestions: reply.followUpSuggestions, followUpError: reply.followUpError,
           ...(latencyTrace ? { latencyTrace } : {}) }
         onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
@@ -3744,6 +3754,42 @@ function ChatScreen({
         setPendingSources([])
       }
     }
+  }
+
+  // Store the review under the version that was visible when the student requested it.
+  async function verifyAnswer(answerId: string) {
+    if (reviewPending || !window.tokensmith) return
+    const answer = activeConversation.messages.find(message => message.id === answerId)
+    if (!answer) return
+    const choice = reviewModelFor(answer, models, selectedModel)
+    if (!choice.model) return
+    const request = answerReviewRequest(activeConversation.messages, answerId, choice.model, modelSettingsFor(settings, choice.model.id))
+    if (!request) return
+    const view = displayedAnswerView(answer)
+    const targetConversationId = activeConversation.id
+    const requestId = createId('review')
+    setReviewPending({ answerId, view, requestId })
+    setReviewError(null)
+    try {
+      const reply = await window.tokensmith.reviewAnswer({ ...request, requestId })
+      const review: AnswerReview = { ...reply, sources: request.sources, modelId: choice.model.id,
+        sameModel: choice.sameModel, createdAt: new Date().toISOString() }
+      onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
+        conversation.id === targetConversationId ? { ...conversation, messages: conversation.messages.map(message =>
+          message.id === answerId ? { ...message, answerReviews: { ...message.answerReviews, [view]: review } } : message
+        ) } : conversation
+      ) }))
+    } catch (error) {
+      if (!(error instanceof Error && /abort/i.test(error.name + error.message))) {
+        setReviewError({ answerId, view, text: readableErrorMessage(error, 'Could not verify this answer. The answer is unchanged.') })
+      }
+    } finally {
+      setReviewPending(current => current?.requestId === requestId ? null : current)
+    }
+  }
+
+  function cancelVerifyAnswer() {
+    if (reviewPending) void window.tokensmith?.cancelChatRequest?.(reviewPending.requestId).catch(() => {})
   }
 
   async function submitPrompt(rawPrompt: string, editMessageId?: string, passage?: ChatSelectedPassage) {
@@ -3793,6 +3839,7 @@ function ChatScreen({
     const requestSequence = requestSequenceRef.current + 1
     requestSequenceRef.current = requestSequence
     const activeModelSettings = modelSettingsFor(settings, selectedModel.id)
+    const answerModelId = selectedModel.id
     const searchEmbeddingModels = embeddingModels
     const retrievalSourceLimit = modelAwareRetrievalLimit(settings.maxSources, selectedModel, activeModelSettings)
     let retrievedSources: ChatSource[] | undefined = activeMaterials.length === 0 ? [] : undefined
@@ -3907,7 +3954,8 @@ function ChatScreen({
             conversationContextMode: conversationContextMode === 'clarify' ? undefined : conversationContextMode,
             referenceExchange: rewrittenRequest?.referenceExchange,
             modelSettings: activeModelSettings,
-            applicationSettings: settings.application
+            applicationSettings: settings.application,
+            modelId: answerModelId
           },
           explanationDepth: settings.application.explanationDepthEnabled ? settings.application.explanationDepth : 'standard',
           responseDurationMs: answerDurationMs,
@@ -4046,6 +4094,24 @@ function ChatScreen({
                     explanationError={explanationError?.answerId === message.id ? explanationError.text : undefined}
                     explanationErrorView={explanationError?.answerId === message.id ? explanationError.view : undefined}
                     onSelectExplanationView={(view) => selectExplanationView(message.id, view)}
+                    verify={(() => {
+                      const view = displayedAnswerView(message)
+                      const pending = reviewPending?.answerId === message.id && reviewPending.view === view
+                      const error = reviewError?.answerId === message.id && reviewError.view === view ? reviewError.text : undefined
+                      if (!canVerifyAnswer(message) && !pending && !error) {
+                        return { pending: false, onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources) }
+                      }
+                      const choice = reviewModelFor(message, models, selectedModel)
+                      return {
+                        model: choice.model, sameModel: choice.sameModel,
+                        onVerify: choice.model && !reviewPending && !pendingConversationId && !editingQuestionId ? () => void verifyAnswer(message.id) : undefined,
+                        disabledReason: choice.unavailableReason ?? (reviewPending ? 'Another answer is being verified.'
+                          : (pendingConversationId || editingQuestionId) ? 'Finish the current chat action first.' : undefined),
+                        pending, error,
+                        onCancel: cancelVerifyAnswer,
+                        onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources)
+                      }
+                    })()}
                     onSelectFollowUp={handleUseFollowUpSuggestion} onWriteFollowUp={() => composerInputRef.current?.focus()}
                     onOpenCitation={source => {
                       setFocusedAnswerId(message.id)
@@ -4411,6 +4477,7 @@ function AssistantMessage({
   onSelectFollowUp,
   onWriteFollowUp,
   onToggleSources,
+  verify,
   onOpenCitation
 }: {
   expanded: boolean
@@ -4428,6 +4495,7 @@ function AssistantMessage({
   onWriteFollowUp: () => void
   onSelectFollowUp: (suggestion: string) => void
   onToggleSources: () => void
+  verify?: AnswerVerifyControls
   onOpenCitation: (source: ChatSource) => void
 }) {
   const displayed = answerForDisplay(message)
@@ -4454,7 +4522,7 @@ function AssistantMessage({
         <AnswerExplanation message={message} pending={explanationPending} error={explanationError}
           errorView={explanationErrorView} disabled={suggestionsDisabled} onSimplify={onExplainSimpler}
           onReasoning={onTryReasoning} onPractice={onPractice} practiceDisabled={practiceDisabled}
-          onSelectView={onSelectExplanationView} onOpenCitation={showSources ? onOpenCitation : undefined} />
+          onSelectView={onSelectExplanationView} verify={verify} onOpenCitation={showSources ? onOpenCitation : undefined} />
         {suggestions.length > 0 && (
           <section className="follow-up-section" aria-label="Suggested follow-up questions">
             <div className="follow-up-title">

@@ -1,13 +1,36 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Activity, BookOpen, GraduationCap } from 'lucide-react'
-import type { AnswerView, ChatMessage, ChatSource } from '@shared/app-state'
+import { Activity, BookOpen, GraduationCap, ShieldCheck } from 'lucide-react'
+import type { AnswerView, ChatMessage, ChatSource, LocalModel } from '@shared/app-state'
 import { answerForDisplay } from '../../shared/study-chat-pipeline'
 import { MessageText } from './MessageText'
+import { AnswerReview, AnswerReviewPending } from './AnswerReview'
+import { displayedAnswerView } from './chat-interactions'
 import { prepareLatencyPlan } from './latency-plan'
 import { QueryPlanPanel } from './QueryPlanPanel'
 import './answer-explanation.css'
 
-export function AnswerExplanation({ message, pending, error, errorView, disabled, onSimplify, onReasoning, onPractice, practiceDisabled, onSelectView, onOpenCitation }: {
+export interface AnswerVerifyControls {
+  onVerify?: () => void
+  model?: LocalModel
+  sameModel?: boolean
+  disabledReason?: string
+  pending: boolean
+  error?: string
+  onCancel?: () => void
+  onOpenSource: (source: ChatSource, sources: ChatSource[]) => void
+}
+
+function reviewDestination(model: LocalModel): string {
+  const endpoint = model.engine === 'ollama' ? model.ollamaBaseUrl : model.baseUrl
+  let host: string | undefined
+  if (endpoint) {
+    try { host = new URL(endpoint).host } catch { /* use the configured provider label */ }
+  }
+  const provider = model.engine === 'ollama' ? 'Ollama' : model.providerName ?? 'cloud provider'
+  return [model.name, provider, host].filter(Boolean).join(' · ')
+}
+
+export function AnswerExplanation({ message, pending, error, errorView, disabled, onSimplify, onReasoning, onPractice, practiceDisabled, onSelectView, onOpenCitation, verify }: {
   message: ChatMessage
   pending: boolean
   error?: string
@@ -18,6 +41,7 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
   onPractice?: () => void
   practiceDisabled?: boolean
   onSelectView: (view: AnswerView) => void
+  verify?: AnswerVerifyControls
   onOpenCitation?: (source: ChatSource) => void
 }) {
   const [planOpen, setPlanOpen] = useState(false)
@@ -25,6 +49,9 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
   const displayed = answerForDisplay(message)
   const plan = useMemo(() => prepareLatencyPlan(displayed.latencyTrace, displayed.responseDurationMs),
     [displayed.latencyTrace, displayed.responseDurationMs])
+  const review = message.answerReviews?.[displayedAnswerView(message)]
+  const showVerify = Boolean(verify && !review && !verify.pending && (verify.onVerify || verify.disabledReason))
+  const reviewTarget = verify?.model && reviewDestination(verify.model)
   const simple = message.explanationView === 'simple' && Boolean(message.simplerExplanation)
   const reasoning = message.explanationView === 'reasoning' && Boolean(message.reasoningAnswer)
   const simpleButton = useRef<HTMLButtonElement>(null)
@@ -56,7 +83,12 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
       <MessageText text={displayed.text} onOpenCitation={onOpenCitation}
         citationSources={displayed.sources?.some(source => source.citationId !== undefined) ? displayed.sources : undefined} />
     </div>
-    {!pending && ((!message.simplerExplanation && onSimplify) || onPractice || plan) && <div className="answer-simplify-action">
+    {!pending && ((!message.simplerExplanation && onSimplify) || onPractice || plan || showVerify) && <div className="answer-simplify-action">
+      {showVerify && <button type="button" disabled={!verify!.onVerify} onClick={verify!.onVerify}
+        title={verify!.disabledReason ?? 'Check the answer against its saved source passages'}>
+        <ShieldCheck size={16} aria-hidden="true" />
+        <span>{reviewTarget ? `Verify with ${reviewTarget}` : 'Verify answer'}</span>
+      </button>}
       {onPractice && <button type="button" disabled={disabled || practiceDisabled} onClick={onPractice}
         title={practiceDisabled ? 'Select documents in Library to practice' : 'Practice using the selected documents'}>
         <GraduationCap size={16} aria-hidden="true" /><span>Practice this topic</span>
@@ -71,7 +103,13 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
         <span>{planOpen ? 'Hide query plan' : 'Show query plan'}</span>
       </button>}
     </div>}
+    {showVerify && verify?.model && !verify.sameModel && <p className="answer-review-caveat">
+      The original model was not recorded. Verifying sends the saved question, answer, reference context and passages to {reviewTarget}.
+    </p>}
     {!pending && plan && planOpen && <QueryPlanPanel plan={plan} panelId={panelId} answerReadyMs={displayed.responseDurationMs} />}
     {error && !pending && <div className="answer-simplify-error" role="alert"><p>{error}</p>{(errorView === 'reasoning' ? onReasoning : onSimplify) && <button type="button" className="secondary-action" disabled={disabled} onClick={errorView === 'reasoning' ? onReasoning : onSimplify}>Retry explanation</button>}</div>}
+    {verify?.pending && <AnswerReviewPending onCancel={verify.onCancel} />}
+    {verify?.error && !verify.pending && <p className="answer-simplify-error" role="alert">{verify.error}</p>}
+    {review && !pending && <AnswerReview review={review} onOpenSource={verify?.onOpenSource ?? (() => undefined)} />}
   </div>
 }

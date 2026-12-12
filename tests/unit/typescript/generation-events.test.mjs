@@ -33,7 +33,8 @@ for (const [engine, run] of [['ollama', runOllamaStudyEngine], ['remote', runRem
       await started.promise
       assert.equal(done, false)
       assert.match(observed.answer.text, /atomic transaction/)
-      const expectedSources = engine === 'ollama' ? [{ ...sources[0], citationId: 1 }] : sources
+      const completePassage = { ...sources[0], promptText: null }
+      const expectedSources = [engine === 'ollama' ? { ...completePassage, citationId: 1 } : completePassage]
       assert.deepEqual(observed.answer.sources, expectedSources)
       assert.equal(observed.hasFollowUps, true)
       assert.deepEqual(observed.answer.latencyTrace.spans.map(({stage})=>stage), ['Context packing','Answer generation'])
@@ -118,7 +119,7 @@ test('Ollama streams only answer text and publishes the combined answer after th
     body.close()
     const final = await result
     assert.equal(final.text, '한글 answer. [S1]')
-    assert.deepEqual(final.sources, [{ ...sources[0], citationId: 1 }])
+    assert.deepEqual(final.sources, [{ ...sources[0], promptText: null, citationId: 1 }])
     assert.deepEqual(answer.sources, final.sources)
     assert.deepEqual(streamFlags, [false, true])
     assert.equal(final.latencyTrace.spans[1].details.generated_tokens, 4)

@@ -92,6 +92,7 @@ interface SourceContextOptions {
   systemInstructions?: string
   includeEvidenceIds?: boolean
   includeCitationIds?: boolean
+  recordAnswerPassage?: boolean
   compactSources?: boolean
   wholeSources?: boolean
 }
@@ -317,8 +318,10 @@ export function packSourceContext(
     .filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0))
   const usedIds = new Set<number>()
   let nextId = 1
-  function includeSource(source: ChatSource, citationId: number | undefined): void {
-    includedSources.push(source.citationId === citationId ? source : { ...source, citationId })
+  function includeSource(source: ChatSource, citationId: number | undefined, passage: { text: string; truncated: boolean }): void {
+    const numbered = source.citationId === citationId ? source : { ...source, citationId }
+    includedSources.push(options.recordAnswerPassage
+      ? { ...numbered, promptText: passage.truncated ? passage.text : null } : numbered)
     if (citationId !== undefined) usedIds.add(citationId)
   }
 
@@ -339,7 +342,7 @@ export function packSourceContext(
     if (!options.includeBudget) {
       const unbudgetedText = sourceText(source)
       blocks.push(`${prefix}${unbudgetedText.text}${suffix}`)
-      includeSource(source, citationId)
+      includeSource(source, citationId, unbudgetedText)
       continue
     }
 
@@ -367,7 +370,7 @@ export function packSourceContext(
     }
 
     blocks.push(block)
-    includeSource(source, citationId)
+    includeSource(source, citationId, clipped)
     usedSourceTokens += blockTokens
     if (clipped.truncated) {
       truncatedSourceCount += 1
@@ -543,6 +546,7 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
     systemInstructions,
     includeEvidenceIds: Boolean(request.practiceTask),
     includeCitationIds: citeSources,
+    recordAnswerPassage: !request.practiceTask,
     wholeSources: Boolean(request.practiceTask),
     compactSources: request.practiceTask === 'chapter_topics'
   })
