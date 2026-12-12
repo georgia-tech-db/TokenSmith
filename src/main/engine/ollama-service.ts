@@ -1131,7 +1131,6 @@ export async function reviewOllamaAnswer(request: EngineAnswerReviewRequest, sig
     maxTokens: reviewOutputTokens(runtime), temperature: 0, signal,
     format: answerReviewSchema(answerSentences(request.answer).length, request.sources.length)
   })
-  const durationMs = Math.round(performance.now() - started)
   try {
     const parsed = parseAnswerReview(text, request.answer, request.sources)
     const probabilities = await ollamaNotSupportedProbabilities(runtime, baseUrl, request.model.ollamaModelName, signal)
@@ -1178,10 +1177,10 @@ function combinedConfidenceModel(modelName: string): boolean {
 }
 
 async function ollamaEmbed(baseUrl: string, input: string[], signal?: AbortSignal): Promise<number[][]> {
-  const response = await fetch(`${baseUrl}/api/embed`, {
+  const response = await fetchWithTimeout(`${ollamaApiBaseUrl(baseUrl)}/embed`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: recommendedOllamaEmbeddingModel, input }), signal
-  })
+  }, 180_000)
   if (!response.ok) throw new Error(`Could not embed with ${recommendedOllamaEmbeddingModel} (HTTP ${response.status}).`)
   const payload = await response.json() as { embeddings?: number[][] }
   if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== input.length) throw new Error('The embedding response was incomplete.')

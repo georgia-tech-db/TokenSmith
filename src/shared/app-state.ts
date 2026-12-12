@@ -147,6 +147,8 @@ export type MessageRole = 'user' | 'assistant'
 
 export interface ChatSource {
   citationId?: number
+  // Exact text if the generator clipped this source. Null records a whole passage. Older answers omit it.
+  promptText?: string | null
   collectionRevision?: string
   title: string
   locator: string
@@ -198,6 +200,7 @@ export interface AnswerReasoning {
 export type AnswerView = 'original' | 'simple' | 'reasoning'
 
 export interface AnswerVariant {
+  modelId?: string
   text: string
   sources: ChatSource[]
   responseDurationMs: number
@@ -207,7 +210,7 @@ export interface AnswerVariant {
   latencyTrace?: LatencyTrace
 }
 
-export type ReviewVerdict = 'supported' | 'contradicted' | 'unsupported' | 'background'
+export type ReviewVerdict = 'supported' | 'contradicted' | 'unsupported' | 'background' | 'unchecked'
 
 export interface ReviewClaim {
   claim: string
@@ -219,13 +222,14 @@ export interface ReviewClaim {
   note: string
   // A support score in (0, 1) from the confidence pass: 1 - P(no) from the one-call
   // check, or, for gemma4:e4b, the combined score (answer-review.ts), which equals 0.5
-  // at its cutoff. When present, the sentence is flagged when it is below 0.5.
+  // at its cutoff. A disagreement with the passage-based verdict is shown separately.
   supportedConfidence?: number
 }
 
 // A second pass by a generator model over one displayed answer. It is a review,
 // not a correctness guarantee: the same model can repeat its own mistakes.
 export interface AnswerReview {
+  totalSentences?: number
   claims: ReviewClaim[]
   missingAssumptions: string[]
   correctedExplanation?: string

@@ -72,6 +72,7 @@ export interface EngineAnswerReviewRequest {
 }
 
 export interface EngineAnswerReviewResponse {
+  totalSentences: number
   claims: import('./app-state').ReviewClaim[]
   missingAssumptions: string[]
   correctedExplanation?: string

@@ -82,7 +82,7 @@ export async function resolveChatQuestion(request: EngineQuestionRewriteRequest,
   throw new Error('Question rewriting requires an Ollama or remote chat model.')
 }
 
-// Verify answer: one extra call to the generator, made only when the student asks.
+// Run the review only when the student requests it.
 export async function reviewAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
   if (request.model.engine === 'ollama') return reviewOllamaAnswer(request, signal)
   if (request.model.engine === 'remote') {

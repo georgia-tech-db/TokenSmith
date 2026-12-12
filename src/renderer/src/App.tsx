@@ -2561,8 +2561,8 @@ function ChatScreen({
   const [pendingExplanationId, setPendingExplanationId] = useState<string | null>(null)
   const [explanationError, setExplanationError] = useState<{ answerId: string; text: string; view: AnswerView } | null>(null)
   const explanationInFlightRef = useRef(false)
-  const [reviewPending, setReviewPending] = useState<{ answerId: string; requestId: string } | null>(null)
-  const [reviewError, setReviewError] = useState<{ answerId: string; text: string } | null>(null)
+  const [reviewPending, setReviewPending] = useState<{ answerId: string; view: AnswerView; requestId: string } | null>(null)
+  const [reviewError, setReviewError] = useState<{ answerId: string; view: AnswerView; text: string } | null>(null)
   const [pendingSources, setPendingSources] = useState<ChatSource[]>([])
   const [modelPickerRequest, openModelPicker] = useState(0)
   const [chatFailure, setChatFailure] = useState<AppFailure>()
@@ -3713,7 +3713,7 @@ function ChatScreen({
         responseDurationMs ??= Math.max(0, Math.round(performance.now() - responseStartedAt))
         sourcePreview.finish(progressId)
         const latencyTrace = combineLatencyTrace(progressId, undefined, reply.latencyTrace)
-        const variant = { text: reply.text, sources: reply.sources, responseDurationMs,
+        const variant = { modelId: request.model.id, text: reply.text, sources: reply.sources, responseDurationMs,
           reasoning: reply.reasoning, followUpSuggestions: reply.followUpSuggestions, followUpError: reply.followUpError,
           ...(latencyTrace ? { latencyTrace } : {}) }
         onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
@@ -3756,8 +3756,7 @@ function ChatScreen({
     }
   }
 
-  // Verify answer: one extra call, only on request, to the model that wrote the
-  // answer. The review is stored beside the answer and never replaces it.
+  // Store the review under the version that was visible when the student requested it.
   async function verifyAnswer(answerId: string) {
     if (reviewPending || !window.tokensmith) return
     const answer = activeConversation.messages.find(message => message.id === answerId)
@@ -3769,12 +3768,12 @@ function ChatScreen({
     const view = displayedAnswerView(answer)
     const targetConversationId = activeConversation.id
     const requestId = createId('review')
-    setReviewPending({ answerId, requestId })
+    setReviewPending({ answerId, view, requestId })
     setReviewError(null)
     try {
       const reply = await window.tokensmith.reviewAnswer({ ...request, requestId })
       const review: AnswerReview = { ...reply, sources: request.sources, modelId: choice.model.id,
-        modelName: choice.model.name, sameModel: choice.sameModel, createdAt: new Date().toISOString() }
+        sameModel: choice.sameModel, createdAt: new Date().toISOString() }
       onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
         conversation.id === targetConversationId ? { ...conversation, messages: conversation.messages.map(message =>
           message.id === answerId ? { ...message, answerReviews: { ...message.answerReviews, [view]: review } } : message
@@ -3782,7 +3781,7 @@ function ChatScreen({
       ) }))
     } catch (error) {
       if (!(error instanceof Error && /abort/i.test(error.name + error.message))) {
-        setReviewError({ answerId, text: readableErrorMessage(error, 'Could not verify this answer. The answer is unchanged.') })
+        setReviewError({ answerId, view, text: readableErrorMessage(error, 'Could not verify this answer. The answer is unchanged.') })
       }
     } finally {
       setReviewPending(current => current?.requestId === requestId ? null : current)
@@ -4096,15 +4095,19 @@ function ChatScreen({
                     explanationErrorView={explanationError?.answerId === message.id ? explanationError.view : undefined}
                     onSelectExplanationView={(view) => selectExplanationView(message.id, view)}
                     verify={(() => {
-                      if (!canVerifyAnswer(message) && reviewPending?.answerId !== message.id && reviewError?.answerId !== message.id) {
+                      const view = displayedAnswerView(message)
+                      const pending = reviewPending?.answerId === message.id && reviewPending.view === view
+                      const error = reviewError?.answerId === message.id && reviewError.view === view ? reviewError.text : undefined
+                      if (!canVerifyAnswer(message) && !pending && !error) {
                         return { pending: false, onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources) }
                       }
                       const choice = reviewModelFor(message, models, selectedModel)
                       return {
-                        onVerify: choice.model && !reviewPending ? () => void verifyAnswer(message.id) : undefined,
-                        disabledReason: choice.unavailableReason ?? (reviewPending ? 'Another answer is being verified.' : undefined),
-                        pending: reviewPending?.answerId === message.id,
-                        error: reviewError?.answerId === message.id ? reviewError.text : undefined,
+                        model: choice.model, sameModel: choice.sameModel,
+                        onVerify: choice.model && !reviewPending && !pendingConversationId && !editingQuestionId ? () => void verifyAnswer(message.id) : undefined,
+                        disabledReason: choice.unavailableReason ?? (reviewPending ? 'Another answer is being verified.'
+                          : (pendingConversationId || editingQuestionId) ? 'Finish the current chat action first.' : undefined),
+                        pending, error,
                         onCancel: cancelVerifyAnswer,
                         onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources)
                       }

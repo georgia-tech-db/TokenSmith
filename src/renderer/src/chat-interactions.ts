@@ -111,7 +111,10 @@ export interface ReviewModelChoice {
 // recorded fall back to the chat's current model, and say so.
 export function reviewModelFor(message: ChatMessage, models: LocalModel[], chatModel?: LocalModel): ReviewModelChoice {
   // A simpler or reasoning version may have been written by a later model.
-  const generatorId = answerForDisplay(message).reasoning?.modelId ?? message.answerContext?.modelId
+  const variant = message.explanationView === 'simple' ? message.simplerExplanation
+    : message.explanationView === 'reasoning' ? message.reasoningAnswer : undefined
+  const generatorId = variant ? variant.modelId ?? variant.reasoning?.modelId
+    : message.answerContext?.modelId ?? message.reasoning?.modelId
   if (!generatorId) {
     return chatModel?.status === 'ready' ? { model: chatModel, sameModel: false }
       : { sameModel: false, unavailableReason: 'Select a ready chat model to verify this answer.' }

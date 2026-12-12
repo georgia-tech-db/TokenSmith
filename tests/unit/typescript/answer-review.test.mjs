@@ -55,13 +55,10 @@ test('follow-up context travels with the review but is marked as not evidence', 
   assert.match(answerReviewMessages(base)[0].content, /previous_exchange and selected_passage.*not evidence/)
 })
 
-test('long passages are trimmed to fit, and an answer with no sources is refused', () => {
+test('refuses to grade an answer when its complete passages cannot fit', () => {
   const long = { ...base, sources: [{ ...sources[0], excerpt: 'x'.repeat(60_000) }, sources[1]],
     model: { ...ollamaModel, contextLength: 4096 }, modelSettings: { contextLength: 4096 } }
-  const input = JSON.parse(answerReviewMessages(long)[1].content)
-  assert.ok(input.passages[0].text.length < 12_000)
-  assert.match(input.passages[0].text, /\[truncated\]$/)
-  assert.equal(input.passages[1].text, sources[1].excerpt)
+  assert.throws(() => answerReviewMessages(long), /complete passages.*exceed the review context/)
   assert.throws(() => answerReviewMessages({ ...base, sources: [] }), /no source passages/)
 })
 
@@ -119,7 +116,7 @@ test('parser maps verdicts onto the answer\'s own sentences and never reads a sk
   assert.deepEqual(review.claims.map((claim) => [claim.claim, claim.verdict, claim.passages]), [
     ['Pinned pages cannot be evicted.', 'supported', [1]],
     ['Data pages are written before the log.', 'contradicted', [2]],
-    ['Pinning is free.', 'unsupported', []],
+    ['Pinning is free.', 'unchecked', []],
     ['Operating systems pin memory too.', 'background', []]
   ])
   assert.equal(review.claims[0].evidence, 'A pinned page cannot be evicted')
@@ -161,6 +158,8 @@ test('quote check matches the cited passage only, tolerating small copying slips
   assert.equal(quoteInPassages('The WAL protocol writes log records, to disk, before the data page', passage), true)
   assert.equal(quoteInPassages('writes the data page to disk before log records', passage), false)
   assert.equal(quoteInPassages('WAL protocol', passage), false)
+  assert.equal(quoteInPassages('The Blue catalog retains snapshots for exactly 12 days.', ['The Blue catalog retains snapshots for exactly 17 days.']), false)
+  assert.equal(quoteInPassages('Writes are ... free of charge.', ['Writes are expensive.', 'Reads are free of charge.']), false)
   assert.equal(quoteInPassages('', passage), false)
 })
 
@@ -318,4 +317,62 @@ test('combined confidence: claim split, windows, familiarity and the cutoff', ()
   const doubtful = A.combinedSupportScore({ lpBatch: 0.9, atomic: 0.95, window: 0.8, unfamiliar: 0.5 })
   assert.ok(sure > 0.5 && doubtful < 0.5)
   assert.ok(A.combinedProblemScore({ lpBatch: 0.9, atomic: 0.95, window: 0.8, unfamiliar: 0.5 }) > A.combinedCutoff)
+})
+
+test('review, quote validation and confidence use the exact packed window after a saved answer is restored', () => {
+  const { prepareStudyChatMessages } = requireTranspiledTs('src/main/engine/study-chat-format.ts')
+  const { answerConfidenceMessages, claimCheckMessages, passageWindows, unfamiliarShare } =
+    requireTranspiledTs('src/main/engine/answer-review.ts')
+  const fact = 'The Blue catalog retains snapshots for exactly 17 days.'
+  const outside = 'The Amber log writes checkpoints every 43 minutes.'
+  const source = { ...sources[0], excerpt: 'A preview without the retention policy.',
+    context: [outside, 'Cold filler. '.repeat(1400), fact, 'Cold filler. '.repeat(1400)].join(' ') }
+  const generate = { prompt: 'How long does the Blue catalog retain snapshots?', messages: [], materials: [], settings: {},
+    model: { ...ollamaModel, engine: 'remote', contextLength: 2048 }, modelSettings: { contextLength: 2048, maxLength: 512 },
+    retrievedSources: [source] }
+  const prepared = prepareStudyChatMessages(generate)
+  const saved = JSON.parse(JSON.stringify(prepared.sources))
+  const text = prepared.messages.at(-1).content.match(/Text: ([\s\S]+?)\n### End source unit/)[1]
+  assert.ok(text.includes(fact))
+  assert.ok(!text.includes(outside))
+  assert.equal(saved[0].promptText, text)
+  assert.equal(saved[0].excerpt, source.excerpt)
+  const request = { ...base, answer: fact, sources: saved }
+  for (const messages of [answerReviewMessages(request), answerConfidenceMessages(request),
+    claimCheckMessages(request, [{ sentence: 1, text: fact }])]) {
+    assert.equal(JSON.parse(messages[1].content).passages[0].text, text)
+  }
+  assert.ok(passageWindows(saved).some(window => window.includes(fact)))
+  assert.equal(unfamiliarShare(fact, '', saved), 0)
+  const judged = quote => parseAnswerReview(JSON.stringify({ sentences: [
+    { id: 1, verdict: 'supported', passages: [1], quote, note: '' }
+  ] }), fact, saved).claims[0]
+  assert.equal(judged(fact).evidence, fact)
+  assert.equal(judged(outside).evidence, undefined)
+  const full = prepareStudyChatMessages({ ...generate, model: ollamaModel,
+    retrievedSources: [{ ...source, context: fact, promptText: 'Earlier window' }] })
+  assert.equal(full.sources[0].promptText, null)
+  assert.equal(JSON.parse(answerReviewMessages({ ...request, sources: full.sources })[1].content).passages[0].text, fact)
+  const older = { ...sources[0], context: fact }
+  assert.equal(JSON.parse(answerReviewMessages({ ...request, sources: [older] })[1].content).passages[0].text, fact)
+})
+
+test('reports the full sentence count and separates missing verdicts from negative findings', () => {
+  const answer = Array.from({ length: 41 }, (_, i) => `This is sentence ${i + 1}. [S4, S2]`).join(' ')
+  const sentences = answerSentences(answer)
+  assert.equal(sentences.length, 40)
+  assert.equal(sentences[0].text, 'This is sentence 1.')
+  const parsed = parseAnswerReview(JSON.stringify({ sentences: sentences.slice(0, 39).map(({ id }) =>
+    ({ id, verdict: 'unsupported', passages: [], quote: '', note: '' })) }), answer, sources)
+  assert.equal(parsed.totalSentences, 41)
+  assert.equal(parsed.claims.at(-1).verdict, 'unchecked')
+  assert.equal(answerSentences('Keep the literal `[S2]` in code.')[0].text, 'Keep the literal [S2] in code.')
+})
+
+test('a simplified answer uses its own model and never infers it from the original answer', () => {
+  const other = { ...ollamaModel, id: 'remote', name: 'Remote', engine: 'remote' }
+  const simple = { ...conversation[3], explanationView: 'simple' }
+  const known = { ...simple, simplerExplanation: { ...simple.simplerExplanation, modelId: other.id } }
+  assert.deepEqual(reviewModelFor(known, [other, ollamaModel], ollamaModel), { model: other, sameModel: true })
+  assert.deepEqual(reviewModelFor(simple, [other, ollamaModel], other), { model: other, sameModel: false })
 })
