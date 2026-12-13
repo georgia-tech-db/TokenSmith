@@ -1,3 +1,4 @@
+import { calculateForAnswer, calculatorPrompt } from './calculator'
 import { appError, errorMessage as displayError, providerFailure, retryTime } from '../../shared/app-errors'
 import type { LocalModel, ModelRuntimeSettings } from '../../shared/app-state'
 import { writeTokenSmithLog } from '../python/python-engine-service'
@@ -25,6 +26,7 @@ import {
   questionSuggestionMessages,
   suggestionMaxTokens,
   shouldGenerateFollowUps,
+  type CalculatorPrompt,
   prepareStudyChatMessages,
   type StudyChatMessage,
   filterSuggestedQuestions
@@ -270,9 +272,25 @@ export async function runRemoteStudyEngine(request: EngineChatRequest, options: 
     })
     return { engineId: 'tokensmith', modelName: request.model.name, text, sources: prepared.sources }
   }
+  let answerRequest = runtimeRequest
+  let calculatorResults: CalculatorPrompt | undefined
+  const calculatorSpans: LatencySpan[] = []
+  if (runtimeRequest.calculator && !runtimeRequest.answerToSimplify) {
+    const timer = startLatencySpan('Calculator')
+    const plan = prepareStudyChatMessages(runtimeRequest, calculatorPrompt)
+    const calculation = await calculateForAnswer(plan.messages, messages =>
+      runRemoteChatCompletion(config, messages, { maxTokens: Math.min(plan.budget.answerReserveTokens, 2048),
+        temperature: 0, requireComplete: true, signal: options.signal }))
+    calculatorSpans.push(timer.finish())
+    if (calculation.clarification) return { engineId: 'tokensmith', modelName: request.model.name,
+      text: calculation.clarification, sources: [], followUpSuggestions: [],
+      latencyTrace: createLatencyTrace(calculatorSpans, request.requestId) }
+    calculatorResults = calculation
+    answerRequest = { ...runtimeRequest, retrievedSources: plan.sources }
+  }
   const preparationStartedAt = Date.now()
   const preparationStarted = performance.now()
-  const prepared = prepareStudyChatMessages(runtimeRequest)
+  const prepared = prepareStudyChatMessages(answerRequest, calculatorResults)
   const preparationSpan = promptPreparationSpan(
     preparationStartedAt,
     performance.now() - preparationStarted,
@@ -288,7 +306,7 @@ export async function runRemoteStudyEngine(request: EngineChatRequest, options: 
   const generationSpan = generationTimer.finish({
     details: remoteCompletionDetails(generationPayload)
   })
-  const answerTrace = createLatencyTrace([preparationSpan, generationSpan], request.requestId)
+  const answerTrace = createLatencyTrace([...calculatorSpans, preparationSpan, generationSpan], request.requestId)
   const answer = answerWithOrderedSources(text, prepared.sources)
   options.signal?.throwIfAborted()
   const hasFollowUps = shouldGenerateFollowUps(runtimeRequest) && followUpSuggestionCount(runtimeRequest) > 0
@@ -334,7 +352,7 @@ export async function runRemoteStudyEngine(request: EngineChatRequest, options: 
     text: answer.text,
     sources: answer.sources,
     latencyTrace: createLatencyTrace(
-      [preparationSpan, generationSpan, suggestionSpan],
+      [...calculatorSpans, preparationSpan, generationSpan, suggestionSpan],
       request.requestId
     ),
     followUpSuggestions,
