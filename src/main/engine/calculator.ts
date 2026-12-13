@@ -50,18 +50,19 @@ export const calculatorPrompt = { instruction: [
   'Use only inputs provided by the student, referenced exchange or sources, plus defined mathematical and unit constants. Never assume a missing input. If it is needed, return {"decision":"missing_input","steps":[],"missingInputQuestion":"What is the ...?"}. For a calculation omit missingInputQuestion. Never invent a default, insert zero or substitute a different quantity for an unknown.'
 ].join('\n') }
 
-function operand(value: unknown, results: Decimal[]): Decimal {
+function operand(value: unknown, results: Decimal[], position: number): Decimal {
   if (typeof value === 'string' && value.length <= 56) {
-    if (/^r[1-9]\d?$/.test(value)) {
+    if (/^r[1-9]\d?$/i.test(value)) {
       const prior = results[Number(value.slice(1)) - 1]
       if (prior) return prior
     }
-    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d{1,3})?$/i.test(value)) {
-      const number = new NumberValue(value)
+    const literal = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(value) ? value.replaceAll(',', '') : value
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d{1,3})?$/i.test(literal)) {
+      const number = new NumberValue(literal)
       if (number.sd() <= 50) return number
     }
   }
-  throw new Error('Expected a decimal number or an earlier result.')
+  throw new Error(`Step ${results.length + 1}, argument ${position + 1}: expected a decimal number or an earlier result such as r1. Put each operation in its own step.`)
 }
 
 export function evaluateCalculatorPlan(text: string): CalculatorPrompt & { clarification?: string } {
@@ -83,7 +84,7 @@ export function evaluateCalculatorPlan(text: string): CalculatorPrompt & { clari
     }
     const operation = operations[step.op as keyof typeof operations]
     if (step.args.length !== operation.length) throw new Error('Incorrect number of operands.')
-    const [a, b] = step.args.map((arg: unknown) => operand(arg, results))
+    const [a, b] = step.args.map((arg: unknown, index: number) => operand(arg, results, index))
     const result = operation(a, b)
     if (!result.isFinite() || Math.abs(result.e) > 1000) throw new Error('Result outside calculator range.')
     results.push(result)

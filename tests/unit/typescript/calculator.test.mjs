@@ -15,13 +15,14 @@ test('decimal calculations can chain results and keep whole records on a page', 
   assert.deepEqual(values(step('subtract', '8192', '96'), step('divide', 'r1', '183'),
     step('floor', 'r2'), step('divide', '98765', 'r3'), step('ceil', 'r4')).filter((_, i) => i % 2 === 0),
   ['8096', '44', '2245'])
+  assert.deepEqual(values(step('multiply', '12,613', '2,971'), step('add', 'R1', '1')), ['37473223', '37473224'])
   assert.deepEqual(values(step('power', '2', '10'), step('log', 'r1', '2'), step('sqrt', '81'),
     step('mod', '17', '5'), step('abs', '-3.4'), step('round', 'r5')), ['1024', '10', '9', '2', '3.4', '3'])
 })
 
 test('calculator validates operations, arity, dependency order, numeric bounds and missing inputs', () => {
   for (const invalid of [step('toString'), step('add', '1'), step('floor', 'r1'), step('ceil', '1 + 2'),
-    step('divide', '1', '0'), step('sqrt', '-1'), step('power', '9', '1001'), step('floor', 3),
+    step('divide', '1', '0'), step('sqrt', '-1'), step('power', '9', '1001'), step('floor', 3), step('abs', '12,34'),
     step('multiply', '1e999', '1e999'), step('add', '2'.repeat(51), '1')]) {
     assert.throws(() => evaluateCalculatorPlan(plan(invalid)))
   }
