@@ -36,7 +36,7 @@ it('keeps the legacy destination notice and runs verification through the status
   } as unknown as TokenSmithBridge
   render(<App />)
   await userEvent.click(await screen.findByRole('button', { name: 'Saved catalog discussion' }))
-  const button = await screen.findByRole('button', { name: 'Verify', exact: true })
+  const button = await screen.findByRole('button', { name: 'Verify' })
   expect(screen.getByText(/sends the saved question, answer, reference context and passages to Study model · Custom · course.example/)).toBeTruthy()
   expect(reviewAnswer).toHaveBeenCalledTimes(0)
   await userEvent.click(button)
@@ -45,7 +45,7 @@ it('keeps the legacy destination notice and runs verification through the status
   await userEvent.click(status.getByRole('button', { name: 'Stop' }))
   expect(cancelChatRequest).toHaveBeenCalledWith(reviewAnswer.mock.calls[0][0].requestId)
   const lateResult = finishReview
-  await userEvent.click(await screen.findByRole('button', { name: 'Verify', exact: true }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Verify' }))
   await act(async () => lateResult(result))
   expect(status.getByRole('button', { name: 'Verifying' })).toBeTruthy()
   expect(screen.queryByText(/Checked 1 of 1 reviewable prose/)).toBeNull()
