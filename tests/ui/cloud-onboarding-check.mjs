@@ -58,7 +58,7 @@ try {
       await page.getByRole('button', { name: 'Create New Library', exact: true }).click()
     }
     const form = page.getByRole('region', { name: 'Prepare document folder' })
-    await form.getByRole('button', { name: 'Choose folder or file' }).click()
+    await form.getByRole('button', { name: 'Choose file' }).click()
     await form.getByRole('button', { name: 'LLM-Based Chunking' }).click()
     async function connect(role, badKey = false) {
       await form.getByLabel(role === 'chat' ? 'Preparation and chat model' : 'Search model', { exact: true }).selectOption({ label: 'Connect a cloud model…' })

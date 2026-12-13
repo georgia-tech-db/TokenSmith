@@ -68,7 +68,7 @@ async function journey(chat, search, extension) {
     await nav.getByRole('button', { name: 'Libraries', exact: true }).click()
     await page.getByRole('button', { name: 'Create New Library' }).click()
     const form = page.getByRole('region', { name: 'Prepare document folder' })
-    await form.getByRole('button', { name: 'Choose folder or file' }).click()
+    await form.getByRole('button', { name: 'Choose file' }).click()
     await form.getByRole('button', { name: 'LLM-Based Chunking' }).click()
     await form.getByLabel('Preparation and chat model').selectOption(chatId)
     await form.getByLabel('Search model', { exact: true }).selectOption(searchId)

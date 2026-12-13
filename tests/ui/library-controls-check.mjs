@@ -23,6 +23,7 @@ try{
   await page.getByRole('button',{name:'Add documents',exact:true}).click()
   const preparation=page.getByRole('region',{name:'Prepare document folder'})
   await preparation.waitFor()
+  await preparation.getByRole('button',{name:'Choose folder',exact:true}).click()
   const unselectedTopics=preparation.getByRole('group',{name:'Topic Extraction',exact:true})
   for(const label of ['Yes','No']) {
    assert.equal(await unselectedTopics.getByRole('button',{name:label,exact:true}).getAttribute('aria-pressed'),'false')
@@ -147,7 +148,7 @@ try{
   assert.ok(await missingSource.evaluate(el => parseFloat(getComputedStyle(el).borderInlineStartWidth) >= 3))
   await missingSource.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `tmp/library-ui/required-${theme}-${width}.png`, fullPage: true })
-  await form.getByRole('button', { name: 'Choose folder or file', exact: true }).click()
+  await form.getByRole('button', { name: 'Choose file', exact: true }).click()
   await form.getByRole('button', { name: 'Basic Chunking', exact: true }).click()
   const create = form.getByRole('button', { name: 'Create library', exact: true })
   const cancel = form.getByRole('button', { name: 'Cancel', exact: true })

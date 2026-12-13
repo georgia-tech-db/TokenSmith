@@ -77,7 +77,7 @@ try {
     await openLibrary()
     await library.getByRole('button', { name: 'Create New Library', exact: true }).click()
     await library.getByLabel('Name', { exact: true }).fill('New course')
-    await library.getByRole('button', { name: 'Choose folder or file', exact: true }).click()
+    await library.getByRole('button', { name: 'Choose folder', exact: true }).click()
     await library.getByRole('button', { name: 'Basic Chunking', exact: true }).click()
     await library.getByText('/fixture/new/notes.md', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)

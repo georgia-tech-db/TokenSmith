@@ -32,6 +32,7 @@ async function add(path) {
   await select(path)
   await page.getByRole('button', { name: 'Add documents', exact: true }).click()
   const form = page.getByRole('region', { name: 'Prepare document folder' })
+  await form.getByRole('button', { name: 'Choose file', exact: true }).click()
   await form.getByRole('button', { name: 'Basic Chunking', exact: true }).click()
   await form.getByRole('button', { name: 'Add documents', exact: true }).click()
   await form.waitFor({ state: 'hidden' })
@@ -77,7 +78,7 @@ try {
   await select(originalPath)
   await page.getByRole('button', { name: 'Add documents', exact: true }).click()
   const form = page.getByRole('region', { name: 'Prepare document folder' })
-  await form.getByRole('button', { name: 'Choose folder or file' }).click()
+  await form.getByRole('button', { name: 'Choose file' }).click()
   await form.getByRole('button', { name: 'Basic Chunking' }).click()
   await form.getByRole('button', { name: 'Create library' }).click()
   // The first library is ready before its document selection is persisted.

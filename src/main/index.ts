@@ -261,16 +261,15 @@ async function pickMaterialFolder(library = false): Promise<PickMaterialFolderRe
 }
 
 async function pickDocumentSource(): Promise<PickMaterialFolderResult> {
-  const result = await openFileDialog({ title: 'Choose folder or file', buttonLabel: 'Choose',
-    properties: ['openFile', 'openDirectory'],
+  const result = await openFileDialog({ title: 'Choose document', buttonLabel: 'Choose file',
+    properties: ['openFile'],
     filters: [{ name: 'Documents', extensions: ['pdf', 'md', 'markdown', 'txt'] }] })
   if (result.canceled || !result.filePaths[0]) return { canceled: true }
   const path = result.filePaths[0]
   const info = await stat(path)
-  if (!info.isDirectory() && (!info.isFile() || !['.pdf', '.md', '.markdown', '.txt'].includes(extname(path).toLowerCase())))
-    throw new Error('Choose a document folder, PDF, Markdown, or text file.')
-  return { canceled: false, path, kind: info.isDirectory() ? 'folder' : 'document',
-    title: info.isDirectory() ? parse(path).base : parse(path).name }
+  if (!info.isFile() || !['.pdf', '.md', '.markdown', '.txt'].includes(extname(path).toLowerCase()))
+    throw new Error('Choose a PDF, Markdown, or text file.')
+  return { canceled: false, path, kind: 'document', title: parse(path).name }
 }
 
 async function createIndexingMaterial(materialPath: string): Promise<CourseMaterial> {
