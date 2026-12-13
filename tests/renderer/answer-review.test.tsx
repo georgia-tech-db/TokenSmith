@@ -42,10 +42,14 @@ it('keeps the legacy destination notice and runs verification through the status
   await userEvent.click(button)
   const status = within(screen.getByRole('contentinfo', { name: 'Generation status' }))
   expect(await status.findByRole('button', { name: 'Verifying' })).toBeTruthy()
+  const firstProgress = reviewAnswer.mock.calls[0][1]
+  act(() => firstProgress?.('Verifying statement 2 of 9'))
+  expect(status.getByRole('button', { name: 'Verifying statement 2 of 9' })).toBeTruthy()
   await userEvent.click(status.getByRole('button', { name: 'Stop' }))
   expect(cancelChatRequest).toHaveBeenCalledWith(reviewAnswer.mock.calls[0][0].requestId)
   const lateResult = finishReview
   await userEvent.click(await screen.findByRole('button', { name: 'Verify' }))
+  act(() => firstProgress?.('Verifying statement 3 of 9'))
   await act(async () => lateResult(result))
   expect(status.getByRole('button', { name: 'Verifying' })).toBeTruthy()
   expect(screen.queryByText(/1 of 1 sentence checked/)).toBeNull()

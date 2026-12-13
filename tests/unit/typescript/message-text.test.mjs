@@ -12,6 +12,7 @@ const runtimePath = resolve('.coverage-ts-runtime/message-text.mjs')
 mkdirSync(resolve('.coverage-ts-runtime'), { recursive: true })
 for (const [sourceName, outputName] of [
   ['MessageText.tsx', 'message-text.mjs'],
+  ['SourceCitation.tsx', 'SourceCitation.mjs'],
   ['remark-model-math.ts', 'remark-model-math.mjs'],
   ['rehype-source-citations.ts', 'rehype-source-citations.mjs'],
   ['source-display.ts', 'source-display.mjs']

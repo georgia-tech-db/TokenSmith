@@ -83,10 +83,11 @@ export async function resolveChatQuestion(request: EngineQuestionRewriteRequest,
 }
 
 // Run the review only when the student requests it.
-export async function reviewAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
-  if (request.model.engine === 'ollama') return reviewOllamaAnswer(request, signal)
+export async function reviewAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal,
+  onProgress?: (label: string) => void): Promise<EngineAnswerReviewResponse> {
+  if (request.model.engine === 'ollama') return reviewOllamaAnswer(request, signal, onProgress)
   if (request.model.engine === 'remote') {
-    return reviewRemoteAnswer({ ...request, model: modelWithRememberedRemoteApiKey(request.model) }, signal)
+    return reviewRemoteAnswer({ ...request, model: modelWithRememberedRemoteApiKey(request.model) }, signal, onProgress)
   }
   throw new Error('Verify answer requires an Ollama or remote chat model.')
 }

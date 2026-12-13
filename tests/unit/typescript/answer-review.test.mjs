@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { requireTranspiledTs } from './ts-module-loader.mjs'
 
-const { answerReviewMessages, answerSentences, parseAnswerReview, quoteInPassages, splitGeneralBackground, answerReviewSchema } =
+const { answerReviewMessages, reviewStatementProgress, answerSentences, parseAnswerReview, quoteInPassages, splitGeneralBackground, answerReviewSchema } =
   requireTranspiledTs('src/main/engine/answer-review.ts')
 const { reviewOllamaAnswer } = requireTranspiledTs('src/main/engine/ollama-service.ts')
 const { reviewRemoteAnswer } = requireTranspiledTs('src/main/engine/remote-chat-service.ts')
@@ -171,6 +171,17 @@ test('parser drops a correction when nothing was flagged, and reads fenced JSON'
   assert.equal(clean.correctedExplanation, undefined)
   assert.throws(() => parseAnswerReview('not json', 'Pinned pages stay resident.', sources), /could not be read/)
   assert.throws(() => parseAnswerReview(JSON.stringify({ sentences: [] }), 'Pinned pages stay resident.', sources), /could not be read/)
+})
+
+test('statement progress follows complete verdicts across token boundaries', () => {
+  const entries = [1, 2, 3].map(id => ({ id, verdict: 'supported', passages: [1], quote: 'Text with } and "braces".', note: '' }))
+  const text = JSON.stringify({ corrected_explanation: 'Other } text', sentences: entries })
+  for (const chunks of [[text], [...text]]) {
+    const labels = []
+    const emit = reviewStatementProgress(3, label => labels.push(label))
+    for (const chunk of chunks) emit(chunk)
+    assert.deepEqual(labels, [1, 2, 3].map(i => `Verifying statement ${i} of 3`))
+  }
 })
 
 test('Ollama review uses the generator, the review schema, thinking off and temperature zero', async () => {

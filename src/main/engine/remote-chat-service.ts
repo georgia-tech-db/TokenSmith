@@ -9,7 +9,7 @@ import type {
   EngineQuestionSuggestionResponse
 } from '../../shared/engine'
 import type { EngineAnswerReviewRequest, EngineAnswerReviewResponse, EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
-import { answerReviewMessages, parseAnswerReview, reviewOutputTokens } from './answer-review'
+import { answerReviewMessages, answerSentences, parseAnswerReview, reviewOutputTokens } from './answer-review'
 import { createLatencyTrace, startLatencySpan, type LatencySpan } from '../../shared/latency-trace'
 import { remoteChatParameters } from './remote-chat-parameters'
 import { remoteGeneratorFetch } from './remote-generator-network'
@@ -190,7 +190,8 @@ export async function resolveRemoteChatQuestion(request: EngineQuestionRewriteRe
   return resolution
 }
 
-export async function reviewRemoteAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
+export async function reviewRemoteAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal,
+  onProgress?: (label: string) => void): Promise<EngineAnswerReviewResponse> {
   assertRemoteModel(request.model)
   if (request.modelSettings?.contextLengthMode === 'auto') request = { ...request, model: await withModelContextMetadata(request.model) }
   assertRemoteModel(request.model)
@@ -198,6 +199,8 @@ export async function reviewRemoteAnswer(request: EngineAnswerReviewRequest, sig
   const settings = modelAwareRuntimeSettings(request) ?? request.modelSettings
   const runtime = { ...request, modelSettings: settings }
   const messages = answerReviewMessages(runtime)
+  const count = answerSentences(request.answer).length
+  onProgress?.(`Verifying ${count} ${count === 1 ? 'statement' : 'statements'}`)
   const modelName = normalizeListedModelId(request.model.remoteModelName, request.model.baseUrl)
   const text = await runRemoteChatCompletion({
     endpoint: `${normalizeBaseUrl(request.model.baseUrl)}/chat/completions`,

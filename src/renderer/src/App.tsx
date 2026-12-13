@@ -3789,7 +3789,7 @@ function ChatScreen({
     setReviewPending({ answerId, view, requestId })
     setReviewError(null)
     try {
-      const reply = await window.tokensmith.reviewAnswer({ ...request, requestId })
+      const reply = await window.tokensmith.reviewAnswer({ ...request, requestId }, label => progress.stage(requestId, label))
       if (stopped) return
       const review: AnswerReview = { ...reply, sources: request.sources, modelId: choice.model.id,
         sameModel: choice.sameModel, createdAt: new Date().toISOString() }
