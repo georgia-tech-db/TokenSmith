@@ -1,7 +1,7 @@
 import type { LocalModel, ModelRuntimeSettings } from './app-state'
 import type { DeviceCapabilities } from './device-capabilities'
 
-export type GenerationKind = 'answer' | 'starter' | 'follow-ups' | 'simplify' | 'quiz' | 'model-load'
+export type GenerationKind = 'answer' | 'starter' | 'follow-ups' | 'simplify' | 'verify' | 'quiz' | 'model-load'
 export interface TimingContext {
   kind: GenerationKind
   model: Pick<LocalModel, 'id' | 'name' | 'engine' | 'ollamaBaseUrl' | 'baseUrl' | 'ollamaModelName' | 'remoteModelName' | 'quant' | 'contextLength' | 'inputTokenLimit' | 'role'>

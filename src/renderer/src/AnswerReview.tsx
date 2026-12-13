@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Loader2, ShieldCheck } from 'lucide-react'
+import { ShieldCheck } from 'lucide-react'
 import type { AnswerReview as AnswerReviewData, ChatSource, ReviewClaim, ReviewVerdict } from '@shared/app-state'
 import { MessageText } from './MessageText'
 import { isReviewTestedModel } from '@shared/model-catalog'
@@ -43,14 +43,6 @@ function reviewSummary(claims: ReviewClaim[]): string {
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`
-}
-
-export function AnswerReviewPending({ onCancel }: { onCancel?: () => void }) {
-  return <div className="answer-review answer-review-pending" role="status">
-    <Loader2 className="spin" size={16} aria-hidden="true" />
-    <span>Checking sentences against the saved sources…</span>
-    {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
-  </div>
 }
 
 export function AnswerReview({ review, onOpenSource }: {

@@ -3,7 +3,7 @@ import { Activity, BookOpen, GraduationCap, ShieldCheck } from 'lucide-react'
 import type { AnswerView, ChatMessage, ChatSource, LocalModel } from '@shared/app-state'
 import { answerForDisplay } from '../../shared/study-chat-pipeline'
 import { MessageText } from './MessageText'
-import { AnswerReview, AnswerReviewPending } from './AnswerReview'
+import { AnswerReview } from './AnswerReview'
 import { displayedAnswerView } from './chat-interactions'
 import { prepareLatencyPlan } from './latency-plan'
 import { QueryPlanPanel } from './QueryPlanPanel'
@@ -16,7 +16,6 @@ export interface AnswerVerifyControls {
   disabledReason?: string
   pending: boolean
   error?: string
-  onCancel?: () => void
   onOpenSource: (source: ChatSource, sources: ChatSource[]) => void
 }
 
@@ -87,7 +86,7 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
       {showVerify && <button type="button" disabled={!verify!.onVerify} onClick={verify!.onVerify}
         title={verify!.disabledReason ?? 'Check the answer against its saved source passages'}>
         <ShieldCheck size={16} aria-hidden="true" />
-        <span>{reviewTarget ? `Verify with ${reviewTarget}` : 'Verify answer'}</span>
+        <span>Verify</span>
       </button>}
       {onPractice && <button type="button" disabled={disabled || practiceDisabled} onClick={onPractice}
         title={practiceDisabled ? 'Select documents in Library to practice' : 'Practice using the selected documents'}>
@@ -108,7 +107,6 @@ export function AnswerExplanation({ message, pending, error, errorView, disabled
     </p>}
     {!pending && plan && planOpen && <QueryPlanPanel plan={plan} panelId={panelId} answerReadyMs={displayed.responseDurationMs} />}
     {error && !pending && <div className="answer-simplify-error" role="alert"><p>{error}</p>{(errorView === 'reasoning' ? onReasoning : onSimplify) && <button type="button" className="secondary-action" disabled={disabled} onClick={errorView === 'reasoning' ? onReasoning : onSimplify}>Retry explanation</button>}</div>}
-    {verify?.pending && <AnswerReviewPending onCancel={verify.onCancel} />}
     {verify?.error && !verify.pending && <p className="answer-simplify-error" role="alert">{verify.error}</p>}
     {review && !pending && <AnswerReview review={review} onOpenSource={verify?.onOpenSource ?? (() => undefined)} />}
   </div>

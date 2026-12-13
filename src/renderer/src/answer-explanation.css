@@ -50,8 +50,8 @@
 .answer-review-claim { margin: 0; color: var(--ink); }
 .answer-review-note { margin: 2px 0 0; color: var(--content-muted, #4f5359); font-size: 0.82rem; }
 .answer-review-passages { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
-.answer-review-passages button, .answer-review-correction > button, .answer-review-pending button { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: transparent; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
-.answer-review-passages button:hover, .answer-review-correction > button:hover, .answer-review-pending button:hover { background: var(--surface-muted, #f1f2f1); }
+.answer-review-passages button, .answer-review-correction > button { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: transparent; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.answer-review-passages button:hover, .answer-review-correction > button:hover { background: var(--surface-muted, #f1f2f1); }
 .answer-review button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .verdict-contradicted { border-left-color: #b3261e; }
 .verdict-contradicted h5 { color: #b3261e; }
@@ -65,8 +65,6 @@
 .answer-review-correction { margin-top: 12px; }
 .answer-review-correction-text { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--surface-muted, #f1f2f1); }
 .answer-review-footer { margin: 10px 0 0; color: var(--content-muted, #4f5359); font-size: 0.76rem; }
-.answer-review-pending { display: flex; align-items: center; gap: 9px; color: var(--content-muted, #4f5359); }
-.answer-review-pending span { flex: 1; }
 .answer-review-evidence { margin: 4px 0 0; padding: 2px 0 2px 9px; border-left: 2px solid var(--line); color: var(--content-muted, #4f5359); font-size: 0.82rem; font-style: italic; }
 .answer-review-text { margin: 10px 0 0; color: var(--ink); line-height: 1.6; }
 .answer-review-flagged { background: #ffd9d6; border-radius: 3px; padding: 1px 2px; }

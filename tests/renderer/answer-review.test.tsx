@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/src/App'
@@ -12,7 +12,7 @@ vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn() }))
 
 const source: ChatSource = { title: 'Catalog', locator: 'Page 3', excerpt: 'The catalog keeps records.', path: '/fixture/catalog.pdf' }
 
-it('names the destination and data before a legacy review can send anything', async () => {
+it('keeps the legacy destination notice and runs verification through the status pane', async () => {
   const message: ChatMessage = { id: 'saved', role: 'assistant', text: 'The catalog keeps records.', sources: [source] }
   const model: LocalModel = { id: 'cloud', name: 'Study model', engine: 'remote', status: 'ready',
     providerName: 'Custom', remoteModelName: 'study', baseUrl: 'https://course.example/v1', cloudCredentialStatus: 'connected', addedAt: '' }
@@ -22,23 +22,37 @@ it('names the destination and data before a legacy review can send anything', as
       { id: 'question', role: 'user', text: 'What does the catalog keep?' }, message
     ] }], models: [model], materials: [], settings: { application: { suggestionMode: 'off' } }
   }
-  const reviewAnswer = vi.fn<TokenSmithBridge['reviewAnswer']>().mockResolvedValue({
+  let finishReview!: (value: Awaited<ReturnType<TokenSmithBridge['reviewAnswer']>>) => void
+  const reviewAnswer = vi.fn<TokenSmithBridge['reviewAnswer']>(() => new Promise(resolve => { finishReview = resolve }))
+  const cancelChatRequest = vi.fn(async () => {})
+  const result: Awaited<ReturnType<TokenSmithBridge['reviewAnswer']>> = {
     totalSentences: 1, claims: [{ claim: message.text, verdict: 'supported', note: '', passages: [1] }],
     missingAssumptions: [], modelName: 'study', durationMs: 10
-  })
+  }
   window.tokensmith = {
     getAppVersion: async () => 'test', loadAppState: async () => state, saveAppState: async (next: unknown) => next,
-    listCollections: async () => [], listMaterials: async () => [], studyDocuments: async () => [], reviewAnswer,
+    listCollections: async () => [], listMaterials: async () => [], studyDocuments: async () => [], reviewAnswer, cancelChatRequest,
     onMaterialIndexProgress: () => () => {}, onOllamaPullProgress: () => () => {}
   } as unknown as TokenSmithBridge
   render(<App />)
   await userEvent.click(await screen.findByRole('button', { name: 'Saved catalog discussion' }))
-  const button = await screen.findByRole('button', { name: /Verify with Study model · Custom · course.example/ })
-  expect(screen.getByText(/sends the saved question, answer, reference context and passages/)).toBeTruthy()
+  const button = await screen.findByRole('button', { name: 'Verify', exact: true })
+  expect(screen.getByText(/sends the saved question, answer, reference context and passages to Study model · Custom · course.example/)).toBeTruthy()
   expect(reviewAnswer).toHaveBeenCalledTimes(0)
   await userEvent.click(button)
+  const status = within(screen.getByRole('contentinfo', { name: 'Generation status' }))
+  expect(await status.findByRole('button', { name: 'Verifying' })).toBeTruthy()
+  await userEvent.click(status.getByRole('button', { name: 'Stop' }))
+  expect(cancelChatRequest).toHaveBeenCalledWith(reviewAnswer.mock.calls[0][0].requestId)
+  const lateResult = finishReview
+  await userEvent.click(await screen.findByRole('button', { name: 'Verify', exact: true }))
+  await act(async () => lateResult(result))
+  expect(status.getByRole('button', { name: 'Verifying' })).toBeTruthy()
+  expect(screen.queryByText(/Checked 1 of 1 reviewable prose/)).toBeNull()
+  await act(async () => finishReview(result))
   expect(await screen.findByText(/Checked 1 of 1 reviewable prose/)).toBeTruthy()
-  expect(reviewAnswer).toHaveBeenCalledTimes(1)
+  expect(status.getByRole('button', { name: 'Verification complete' })).toBeTruthy()
+  expect(reviewAnswer).toHaveBeenCalledTimes(2)
   expect(reviewAnswer.mock.calls[0][0]).toMatchObject({
     model: { id: model.id }, question: 'What does the catalog keep?', answer: message.text, sources: [source]
   })
