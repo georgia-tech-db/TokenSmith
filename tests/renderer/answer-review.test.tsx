@@ -48,9 +48,9 @@ it('keeps the legacy destination notice and runs verification through the status
   await userEvent.click(await screen.findByRole('button', { name: 'Verify' }))
   await act(async () => lateResult(result))
   expect(status.getByRole('button', { name: 'Verifying' })).toBeTruthy()
-  expect(screen.queryByText(/Checked 1 of 1 reviewable prose/)).toBeNull()
+  expect(screen.queryByText(/1 of 1 sentence checked/)).toBeNull()
   await act(async () => finishReview(result))
-  expect(await screen.findByText(/Checked 1 of 1 reviewable prose/)).toBeTruthy()
+  expect(await screen.findByText(/1 of 1 sentence checked/)).toBeTruthy()
   expect(status.getByRole('button', { name: 'Verification complete' })).toBeTruthy()
   expect(reviewAnswer).toHaveBeenCalledTimes(2)
   expect(reviewAnswer.mock.calls[0][0]).toMatchObject({
@@ -62,18 +62,26 @@ it('shows partial coverage, disagreement and the source a reviewer cited after r
   const open = vi.fn()
   const other = { ...source, citationId: 6, title: 'Other' }
   const cited = { ...source, citationId: 3 }
+  const legacy = { ...source, locator: 'Page 12' }
   render(<AnswerReview onOpenSource={open} review={{
-    sources: [other, cited], totalSentences: 41, claims: [
+    sources: [other, cited, legacy], totalSentences: 41, claims: [
       { claim: 'Records vanish immediately.', verdict: 'contradicted', note: '', supportedConfidence: 0.8,
-        passages: [2], evidence: cited.excerpt },
+        passages: [2, 3], evidence: cited.excerpt },
       { claim: 'The reviewer skipped this.', verdict: 'unchecked', note: '', passages: [] }
     ], modelId: 'local', modelName: 'gemma4:e4b', sameModel: true,
     missingAssumptions: [], createdAt: '', durationMs: 1000
   }} />)
-  expect(screen.getByText(/Checked 1 of 41 reviewable prose sentences/)).toBeTruthy()
+  expect(screen.getByText(/1 of 41 sentences checked/)).toBeTruthy()
   expect(screen.getByText(/1 mixed evidence/)).toBeTruthy()
-  expect(screen.getByText(/original excerpt boundaries are unavailable/)).toBeTruthy()
-  await userEvent.click(screen.getByText('Inspect cited passages'))
-  await userEvent.click(screen.getByRole('button', { name: 'Catalog · Page 3' }))
-  expect(open).toHaveBeenCalledWith(cited, [other, cited])
+  expect(screen.getByText(/Original excerpt lengths are unavailable/)).toBeTruthy()
+  await userEvent.click(screen.getByText('Sentence details'))
+  const citation = screen.getByRole('button', { name: 'Open source: Catalog, Page 3' })
+  expect(citation.textContent).toBe('[3]')
+  expect(screen.getAllByText('Records vanish immediately.')).toHaveLength(1)
+  await userEvent.click(citation)
+  expect(open).toHaveBeenLastCalledWith(cited, [other, cited, legacy])
+  const legacyLink = screen.getByRole('button', { name: 'Open source: Catalog, Page 12' })
+  expect(legacyLink.textContent).toBe('Page 12')
+  await userEvent.click(legacyLink)
+  expect(open).toHaveBeenLastCalledWith(legacy, [other, cited, legacy])
 })

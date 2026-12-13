@@ -75,7 +75,7 @@ export function SourceTray({ error, sources, open = true, onOpenSource }: {
             </span>
           </span>
           <span className="source-tray-copy">
-            <strong>{cleanMaterialTitle(source.documentTitle || source.title) || 'Source'}</strong>
+            <strong>{source.citationId !== undefined && `[${source.citationId}] `}{cleanMaterialTitle(source.documentTitle || source.title) || 'Source'}</strong>
             {contextLabel && <small>{contextLabel}</small>}
             <span>{source.excerpt}</span>
           </span>

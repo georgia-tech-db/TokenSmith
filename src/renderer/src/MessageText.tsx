@@ -5,6 +5,7 @@ import rehypeKatex from 'rehype-katex'
 import type { ChatSource } from '@shared/app-state'
 import { remarkModelMath } from './remark-model-math'
 import { rehypeSourceCitations, sourceCitationHref } from './rehype-source-citations'
+import { SourceCitation } from './SourceCitation'
 import { canOpenSource } from './source-display'
 
 const questionBlockElements = ['blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'ul', 'ol', 'li', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'input']
@@ -51,11 +52,7 @@ export function MessageText({ text, inline = false, citationSources, onOpenCitat
             : <div className={className}>{children}</div>,
           a: ({ href, children }) => {
             const source = href ? citations.get(href) : undefined
-            if (source && onOpenCitation) {
-              const label = [source.documentTitle || source.title, source.locator].filter(Boolean).join(', ')
-              return <button className="message-citation" type="button" aria-label={`Open source: ${label}`}
-                title={label} onClick={() => onOpenCitation(source)}>{children}</button>
-            }
+            if (source && onOpenCitation) return <SourceCitation source={source} onOpen={onOpenCitation} />
             return href && !inline
               ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
               : <span>{children}</span>
