@@ -44,7 +44,7 @@ export const calculatorPlanSchema = {
 export const calculatorPrompt = { instruction: [
   'First identify the numerical quantities required by the formula and check that each is given or derivable. Set decision to missing_input if any required quantity is unknown, otherwise calculate. Return only JSON.',
   'Each step has label (short quantity and unit), op, and args (array of strings).',
-  'Binary operations: add, subtract, multiply, divide, mod, power, log (value, base). Unary: floor, ceil, sqrt, abs, round (nearest integer).',
+  'Add and multiply take two or more operands. Binary operations: subtract, divide, mod, power, log (value, base). Unary: floor, ceil, sqrt, abs, round (nearest integer).',
   'Use decimal literals or references r1, r2, etc. to earlier results. Pass the given numbers directly to the operation that needs them. Preserve decimal inputs exactly. Round only when a quantity must be whole or the question requests rounding. Use up to 24 steps.',
   'Example: for a 15% discount on 80 units, return {"decision":"calculate","steps":[{"label":"discount","op":"multiply","args":["80","0.15"]},{"label":"discounted price","op":"subtract","args":["80","r1"]}]}.',
   'Use only inputs provided by the student, referenced exchange or sources, plus defined mathematical and unit constants. Never assume a missing input. If it is needed, return {"decision":"missing_input","steps":[],"missingInputQuestion":"What is the ...?"}. For a calculation omit missingInputQuestion. Never invent a default, insert zero or substitute a different quantity for an unknown.'
@@ -83,9 +83,13 @@ export function evaluateCalculatorPlan(text: string): CalculatorPrompt & { clari
       throw new Error('Invalid calculator step.')
     }
     const operation = operations[step.op as keyof typeof operations]
-    if (step.args.length !== operation.length) throw new Error('Incorrect number of operands.')
-    const [a, b] = step.args.map((arg: unknown, index: number) => operand(arg, results, index))
-    const result = operation(a, b)
+    const associative = step.op === 'add' || step.op === 'multiply'
+    const count = step.args.length
+    if (count < operation.length || count > (associative ? 24 : operation.length)) {
+      throw new Error('Incorrect number of operands for ' + step.op + '.')
+    }
+    const inputs: Decimal[] = step.args.map((arg: unknown, index: number) => operand(arg, results, index))
+    const result = associative ? inputs.reduce((a, b) => operation(a, b)) : operation(inputs[0], inputs[1])
     if (!result.isFinite() || Math.abs(result.e) > 1000) throw new Error('Result outside calculator range.')
     results.push(result)
     facts.push(JSON.stringify({ quantity: step.label, operation: step.op, inputs: step.args,

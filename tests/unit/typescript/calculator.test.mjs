@@ -11,6 +11,7 @@ const values = (...steps) => evaluateCalculatorPlan(plan(...steps)).data
   .split('\n').slice(1).map(line => JSON.parse(line).result)
 
 test('decimal calculations can chain results and keep whole records on a page', () => {
+  assert.deepEqual(values(step('add', '37473223', '88035523', '27607897'), step('multiply', 'r1', '37')), ['153116643', '5665315791'])
   assert.deepEqual(values(step('add', '0.1', '0.2'), step('multiply', 'r1', '10')), ['0.3', '3'])
   assert.deepEqual(values(step('subtract', '8192', '96'), step('divide', 'r1', '183'),
     step('floor', 'r2'), step('divide', '98765', 'r3'), step('ceil', 'r4')).filter((_, i) => i % 2 === 0),
