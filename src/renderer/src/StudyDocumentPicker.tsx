@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { FileText, Library } from 'lucide-react'
-import { studyDocumentKey, type StudyDocument, type StudyDocumentRef } from '@shared/study-scope'
+import { scopeRefs, studyDocumentKey, studyLibraryId, type StudyDocument, type StudyDocumentRef } from '@shared/study-scope'
 
 export interface StudyDocumentExpansion {
   collectionExpansion: Record<string, boolean>
@@ -17,15 +17,20 @@ export function StudyDocumentPicker({ documents, scope, disabled, onChange, coll
   documents: StudyDocument[]; scope: StudyDocumentRef[]; disabled: boolean; onChange: (scope: StudyDocumentRef[]) => void
 } & StudyDocumentExpansion) {
   const selected = scope.map(studyDocumentKey)
-  const collections = [...new Set(documents.map(document => document.collectionId ?? document.materialId))]
+  const collections = [...new Set(documents.map(studyLibraryId))]
   const toggle = (files: StudyDocument[], checked: boolean) => {
-    const keys = files.map(studyDocumentKey)
-    onChange(checked ? [...scope.filter(item => !keys.includes(studyDocumentKey(item))), ...files.map(({ materialId, documentId }) => ({ materialId, documentId }))]
-      : scope.filter(item => !keys.includes(studyDocumentKey(item))))
+    const keys = new Set(files.map(studyDocumentKey))
+    const remaining = scope.filter(item => !keys.has(studyDocumentKey(item)))
+    if (!checked) return onChange(remaining)
+    const library = studyLibraryId(files[0])
+    const libraries = new Map(documents.map(doc => [doc.materialId, studyLibraryId(doc)]))
+    const kept = remaining.filter(item => (libraries.get(item.materialId) ?? studyLibraryId(item)) === library)
+    onChange([...kept, ...scopeRefs(files)])
   }
   return <div className="study-document-picker" aria-label="Study documents">
+    {collections.length > 1 && <p className="study-scope-note">Select documents from one library at a time.</p>}
     {collections.map(id => {
-      const files = documents.filter(document => (document.collectionId ?? document.materialId) === id)
+      const files = documents.filter(document => studyLibraryId(document) === id)
       const keys = files.map(studyDocumentKey)
       const count = keys.filter(key => selected.includes(key)).length
       return <div className="study-collection" key={id}>

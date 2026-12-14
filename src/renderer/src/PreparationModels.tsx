@@ -63,6 +63,14 @@ export function PreparationModels({ models, selectedModelId, settings, onSetting
     <h3>Models for this library</h3>
     {selection('generator')}
     {selection('embedder')}
+    <div>
+      <label className="library-preparation-toggle">
+        <input type="checkbox" checked={settings.plainLanguageTerms === true} aria-describedby={fieldId}
+          onChange={event => onSettings({ ...settings, plainLanguageTerms: event.target.checked })} />
+        Plain-language search terms
+      </label>
+      <p id={fieldId} className="library-hint">Find passages using everyday words. Adds one model request per eligible passage on first use.</p>
+    </div>
     {(!embedder || (required && !generator)) && <p role="status" className="library-status-box"><ErrorMessageLine code="TS-MODEL-002">
       {!embedder && 'Choose an available search model. '}{required && !generator && 'Choose a compatible preparation model. '}You can save your documents and prepare them later.
     </ErrorMessageLine></p>}

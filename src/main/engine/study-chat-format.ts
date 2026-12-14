@@ -520,7 +520,12 @@ function chatReferenceText(request: EngineChatRequest): string {
   return blocks.join('\n\n')
 }
 
-export function prepareStudyChatMessages(request: EngineChatRequest): {
+export interface CalculatorPrompt {
+  instruction: string
+  data?: string
+}
+
+export function prepareStudyChatMessages(request: EngineChatRequest, calculator?: CalculatorPrompt): {
   messages: StudyChatMessage[]; budget: SourceContextBudget; sources: ChatSource[]
 } {
   const runtimeSettings = (modelAwareRuntimeSettings(request) ?? request.modelSettings) as
@@ -533,7 +538,8 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
   const systemInstructions = practiceInstructions ?? sourceContextInstructionText(citeSources)
   const configuredSystemMessage = modelSettings?.systemMessage?.trim()
   const answerPrompt = answerPromptForRequest(request, citeSources)
-  const referenceText = request.practiceTask ? '' : chatReferenceText(request)
+  const chatReference = request.practiceTask ? '' : chatReferenceText(request)
+  const referenceText = [chatReference, calculator?.data].filter(Boolean).join('\n\n')
   const { context, budget, sources } = packSourceContext(request.retrievedSources ?? [], {
     prompt: answerPrompt,
     evidenceQuery: request.retrievalQuery,
@@ -543,7 +549,7 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
     includeBudget: true,
     includeInstructions: false,
     explanationDepth: request.practiceTask ? undefined : requestExplanationDepth(request.applicationSettings),
-    systemInstructions,
+    systemInstructions: [systemInstructions, calculator?.instruction].filter(Boolean).join('\n\n'),
     includeEvidenceIds: Boolean(request.practiceTask),
     includeCitationIds: citeSources,
     recordAnswerPassage: !request.practiceTask,
@@ -568,7 +574,8 @@ export function prepareStudyChatMessages(request: EngineChatRequest): {
   const messages: StudyChatMessage[] = []
   const systemMessage = [
     configuredSystemMessage,
-    context || referenceText || practiceInstructions ? systemInstructions : '',
+    context || chatReference || practiceInstructions ? systemInstructions : '',
+    calculator?.instruction,
     request.practiceTask ? '' : explanationDepthInstruction(requestExplanationDepth(request.applicationSettings))
   ].filter(Boolean).join('\n\n')
 

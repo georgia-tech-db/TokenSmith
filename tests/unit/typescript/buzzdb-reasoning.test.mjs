@@ -7,6 +7,27 @@ import { buzzdbChunk } from '../../helpers/buzzdb-fixture.mjs'
 
 const families = JSON.parse(readFileSync('tests/benchmarks/buzzdb_reasoning_cases.json', 'utf8'))
 
+test('student language benchmark covers ten distinct first questions against the original book', async () => {
+  const cases = loadLiveCases('tests/benchmarks/buzzdb_student_language_cases.json')
+  assert.equal(cases.length, 10)
+  assert.equal(new Set(cases.map(item => item.id.split('.')[0])).size, 10)
+  assert.ok(cases.some(item => item.id === 'page_capacity.casual_f'))
+  for (const item of cases) {
+    assert.equal(item.turns.length, 1)
+    assert.ok(item.evidenceGroups.length)
+    for (const group of item.evidenceGroups) {
+      assert.ok(group.chunkIds.length)
+      group.chunkIds.forEach(id => buzzdbChunk(id))
+    }
+  }
+  const rows = await runReasoningTurns(cases, async request => {
+    assert.deepEqual(Object.keys(request).sort(), ['messages', 'prompt'])
+    assert.deepEqual(request.messages, [])
+    return { answer: { text: request.prompt } }
+  })
+  assert.deepEqual(rows.map(row => row.answer?.text), cases.map(item => item.turns[0].question))
+})
+
 test('cross-domain live questions retain collection scope without leaking reference answers', async () => {
   const cases = loadLiveCases('tests/benchmarks/cross_domain_cases.json')
   const inputs = []

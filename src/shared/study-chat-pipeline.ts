@@ -31,7 +31,7 @@ export function trimReferenceExchange(exchange: ChatReferenceExchange, maxChars:
 
 interface RewritePipelineDependencies {
   resolve: (request: EngineQuestionRewriteRequest) => Promise<QuestionRewrite>
-  search: (query: string) => Promise<LibrarySearchResult>
+  search?: (query: string) => Promise<LibrarySearchResult>
 }
 
 export async function prepareRewrittenStudyChat(
@@ -66,7 +66,7 @@ export async function prepareRewrittenStudyChat(
   const query = resolution.query
   if (!query.trim()) throw new Error('The question rewriter returned an empty search query.')
   const searchTimer = startLatencySpan('Library search')
-  const searchResult = await dependencies.search(query)
+  const searchResult = await dependencies.search?.(query) ?? { sources: [] }
   const retrievedSources = searchResult.sources
   const retrievalSpan = searchTimer.finish({
     outCount: retrievedSources.length,
@@ -79,8 +79,8 @@ export async function prepareRewrittenStudyChat(
   return {
     resolution: { ...resolution, mode, query },
     rewriteMs,
-    searchMs: retrievalSpan.durationMs,
-    latencySpans: [rewriteSpan, retrievalSpan],
+    searchMs: dependencies.search ? retrievalSpan.durationMs : 0,
+    latencySpans: dependencies.search ? [rewriteSpan, retrievalSpan] : [rewriteSpan],
     request: {
       ...request,
       // A rewrite is a retrieval aid, never the student's replacement task.
@@ -88,6 +88,7 @@ export async function prepareRewrittenStudyChat(
       retrievalQuery: query,
       conversationContextMode: mode,
       reasoning: resolution.reasoning,
+      calculator: resolution.calculator,
       referenceExchange: mode === 'contextual' && !request.selectedPassage ? previous : undefined,
       retrievedSources
     }

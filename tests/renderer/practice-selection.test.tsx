@@ -268,6 +268,43 @@ it('retries a course pack answer in Practice and keeps the selected library for 
   expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
 })
 
+for (const condition of ['missing', 'incomplete', 'stale', 'empty', 'other document']) {
+  it(`offers manual practice alone for a ${condition} topic inventory`, async () => {
+    const f = fixture([valid])
+    f.state().materials[0].collectionRevision = 'r1'
+    const load = vi.fn(async () => condition === 'missing' ? null : {
+      version: 3, indexRevision: condition === 'stale' ? 'r0' : 'r1', complete: condition !== 'incomplete',
+      topics: condition === 'empty' ? [] : [{ id: 'a', title: 'Trees', area: 'Indexing', aliases: [], objectives: [],
+        sources: [{ ...valid, documentId: condition === 'other document' ? 2 : 1 }] }]
+    })
+    Object.assign(f.bridge, { loadTopicInventory: load })
+    render(<App />)
+    await act(async () => f.resolve([available]))
+    await waitFor(() => expect(load).toHaveBeenCalledWith('course'))
+    await waitFor(() => expect(screen.queryByText('Loading saved topics…')).toBeNull())
+    expect(screen.queryByText(/No chapter topics|Extract topics|Enter your own topic|Indexing/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByLabelText('Find a chapter')).toBeNull()
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Your topic'), 'Cache misses')
+    expect((screen.getByRole('button', { name: 'Start practice' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
+  })
+}
+
+it('keeps retry available for an actual failure reading saved topics', async () => {
+  const f = fixture([valid])
+  const load = vi.fn().mockRejectedValueOnce(Error('Storage unavailable')).mockResolvedValue(null)
+  Object.assign(f.bridge, { loadTopicInventory: load })
+  render(<App />)
+  await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Reload topics' }))
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText('Your topic')).toBeTruthy()
+})
+
 it('uses the selected documents when a student types a topic even when its title matches an example file', async () => {
   const f = fixture([valid])
   render(<App />)
@@ -282,4 +319,95 @@ it('uses the selected documents when a student types a topic even when its title
   await waitFor(() => expect(f.state().practice.sessions[0].topic?.title).toBe(title))
   expect(f.state().practice.sessions[0].documents).toEqual([available])
   expect(f.state().practice.sessions[0].assessment).toBeUndefined()
+})
+
+function twoLibraries() {
+  const f = fixture([valid])
+  f.state().materials[0].collectionRevision = 'r1'
+  const trees = { ...available, materialId: 'course/2', title: 'Trees.md', path: '/trees.md' }
+  const verse = { ...available, materialId: 'poems/1', collectionName: 'Poems', title: 'Verse.md', path: '/verse.md' }
+  for (const doc of [trees, verse]) f.state().materials.push({ ...f.state().materials[0], id: doc.materialId,
+    collectionId: doc.materialId.split('/')[0], title: doc.title, path: doc.path })
+  const load = vi.fn(async (id: string) => id === 'course' ? {
+    version: 3, complete: true, indexRevision: 'r1', topics: [{ id: 'a', title: 'Trees', area: 'Indexing', aliases: [],
+      objectives: [], sources: [valid] }]
+  } : null)
+  const search = vi.fn<TokenSmithBridge['searchLibrary']>().mockResolvedValue({ sources: [] })
+  Object.assign(f.bridge, { loadTopicInventory: load, searchLibrary: search,
+    resolveChatQuestion: async () => ({ mode: 'standalone', query: 'indexing', clarification: '', reasoning: false }),
+    listCollections: async () => [{ id: 'course', name: 'Course', loaded: true }, { id: 'poems', name: 'Poems', loaded: true }] })
+  const user = userEvent.setup()
+  const showDocuments = async () => {
+    if (!screen.queryByRole('checkbox', { name: 'Course' })) await user.click(await screen.findByRole('button', { name: 'Toggle Documents' }))
+  }
+  const open = async () => {
+    render(<App />)
+    await act(async () => f.resolve([available, trees, verse]))
+    await screen.findByText('Indexing')
+    await showDocuments()
+  }
+  return { ...f, user, load, search, open, showDocuments, trees, verse }
+}
+
+it('switches the shared library from a document in Practice and a library checkbox in Chat', async () => {
+  const f = twoLibraries()
+  const { user, load, search, showDocuments, trees, verse } = f
+  await f.open()
+  const checkbox = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
+  await user.click(checkbox('Trees.md'))
+  expect(checkbox('Notes.md').checked).toBe(true)
+  expect(checkbox('Course').checked).toBe(true)
+  await user.type(screen.getByLabelText('Your topic'), 'Cache')
+  await user.click(checkbox('Verse.md'))
+  await waitFor(() => expect(load).toHaveBeenCalledWith('poems'))
+  expect(checkbox('Course').checked).toBe(false)
+  expect(checkbox('Notes.md').checked).toBe(false)
+  expect(checkbox('Trees.md').checked).toBe(false)
+  expect(screen.queryByText('Indexing')).toBeNull()
+  expect((screen.getByLabelText('Your topic') as HTMLInputElement).value).toBe('')
+  await waitFor(() => expect(f.state().studyScope).toEqual([{ materialId: verse.materialId, documentId: 1 }]))
+  await user.click(screen.getByRole('button', { name: 'Chat' }))
+  await showDocuments()
+  expect(checkbox('Poems').checked).toBe(true)
+  await user.click(checkbox('Course'))
+  expect(checkbox('Poems').checked).toBe(false)
+  expect(checkbox('Notes.md').checked).toBe(true)
+  expect(checkbox('Trees.md').checked).toBe(true)
+  await waitFor(() => expect(f.state().studyScope).toEqual([valid, { materialId: trees.materialId, documentId: 1 }]))
+  expect(f.state().practice.draftScope).toEqual(f.state().studyScope)
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What is indexing?{Enter}')
+  await waitFor(() => expect(search).toHaveBeenCalledOnce())
+  expect(search.mock.calls[0][1].map(m => m.id)).toEqual([available.materialId, trees.materialId])
+  expect(search.mock.calls[0][5]?.documents).toEqual(f.state().studyScope)
+  await user.click(checkbox('Course'))
+  await waitFor(() => expect(f.state().studyScope).toEqual([]))
+})
+
+it('searches only the newly selected library when starting a manual topic', async () => {
+  const f = twoLibraries()
+  await f.open()
+  await f.user.click(screen.getByRole('checkbox', { name: 'Poems' }))
+  await f.user.type(screen.getByLabelText('Your topic'), 'Meter{Enter}')
+  await waitFor(() => expect(f.search).toHaveBeenCalledOnce())
+  const [query, materials, , , , options] = f.search.mock.calls[0]
+  expect(query).toBe('Meter')
+  expect(materials.map(m => m.id)).toEqual([f.verse.materialId])
+  expect(options?.documents).toEqual([f.verse])
+  await waitFor(() => expect(f.state().practice.sessions[0].documents).toEqual([f.verse]))
+})
+
+it('opens old mixed-library history without generating a new mixed question', async () => {
+  const f = twoLibraries()
+  f.state().practice.sessions[0].title = 'Saved topic'
+  f.state().practice.sessions[0].documents = [available, f.verse]
+  await f.open()
+  if (!screen.queryByRole('complementary', { name: 'Practice sessions' }))
+    await f.user.click(screen.getByRole('button', { name: 'Toggle history' }))
+  await f.user.click(await screen.findByRole('button', { name: /^Saved topic/ }))
+  await screen.findByText(/This session used several libraries/)
+  expect(screen.queryByRole('button', { name: 'Retry question' })).toBeNull()
+  expect(f.state().studyScope).toEqual([valid])
+  expect(f.state().practice.sessions[0].documents).toEqual([available, f.verse])
+  expect(f.search).not.toHaveBeenCalled()
+  expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
 })

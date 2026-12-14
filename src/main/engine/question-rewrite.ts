@@ -8,9 +8,10 @@ export const questionRewriteSchema = {
     mode: { type: 'string', enum: ['standalone', 'contextual', 'clarify'] },
     query: { type: 'string' },
     clarification: { type: 'string' },
-    reasoning: { type: 'boolean' }
+    reasoning: { type: 'boolean' },
+    calculator: { type: 'boolean' }
   },
-  required: ['mode', 'query', 'clarification', 'reasoning'],
+  required: ['mode', 'query', 'clarification', 'reasoning', 'calculator'],
   additionalProperties: false
 }
 
@@ -27,7 +28,8 @@ const rewriteInstruction = [
   'Default to reasoning false for facts, definitions, summaries, explanations of standard mechanisms, and collecting or restating information from the course materials. Multiple subquestions, citations, conditional policy wording, or asking why or how do not by themselves require deliberate reasoning. Describing a calculation rule is a direct explanation; applying it to specific numbers requires reasoning.',
   'Set reasoning true when the student needs a derived result: applying a procedure to specific inputs, calculating or tracing a result, constructing a proof or counterexample, reconciling conflicting evidence, or testing a claim or decision against constraints. A worked example requires reasoning even when requested briefly.',
   'Resolving a reference to an earlier answer does not itself require reasoning. If unsure whether deliberate reasoning is needed beyond a direct explanation, choose false. Do not solve the task to classify it.',
-  'For mode clarify, set reasoning false. For standalone and contextual, leave clarification empty. Return only JSON with mode, query, clarification, and reasoning.'
+  'Decide calculator independently. Use it when the answer needs a computed numeric result from the question, previous exchange, or course sources, including unit conversions, percentages and page counts. A definition, lookup, formula explanation or symbolic proof alone uses no calculator. For example, explaining 2PL is conceptual; finding the number of pages for a given record count requires calculation.',
+  'For mode clarify, set reasoning and calculator false. For standalone and contextual, leave clarification empty. Return only JSON with mode, query, clarification, reasoning, and calculator.'
 ].join('\n')
 
 export function questionRewriteMessages(request: EngineQuestionRewriteRequest): StudyChatMessage[] {
@@ -61,15 +63,17 @@ export function parseQuestionRewrite(text: string, _originalQuestion: string, ha
   }
   const result = value as Record<string, unknown>
   if (typeof result.query !== 'string' || typeof result.clarification !== 'string' || typeof result.reasoning !== 'boolean' ||
-      Object.keys(result).some((key) => !['mode', 'query', 'clarification', 'reasoning'].includes(key))) {
+      (result.calculator !== undefined && typeof result.calculator !== 'boolean') ||
+      Object.keys(result).some((key) => !['mode', 'query', 'clarification', 'reasoning', 'calculator'].includes(key))) {
     throw new Error('The question rewriter returned an invalid response.')
   }
-  if (result.mode === 'clarify' && !result.query.trim() && result.clarification.trim() && !result.reasoning) {
+  if (result.mode === 'clarify' && !result.query.trim() && result.clarification.trim() && !result.reasoning && !result.calculator) {
     return { mode: 'clarify', query: '', clarification: result.clarification.trim(), reasoning: false }
   }
   if ((result.mode === 'standalone' || result.mode === 'contextual') &&
       result.query.trim() && !result.clarification.trim()) {
-    return { mode: hasSelectedPassage ? 'contextual' : result.mode, query: result.query.trim(), clarification: '', reasoning: result.reasoning }
+    return { mode: hasSelectedPassage ? 'contextual' : result.mode, query: result.query.trim(), clarification: '', reasoning: result.reasoning,
+      ...(typeof result.calculator === 'boolean' ? { calculator: result.calculator } : {}) }
   }
   throw new Error('The question rewriter returned an inconsistent response.')
 }

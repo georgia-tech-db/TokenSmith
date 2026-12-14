@@ -28,6 +28,9 @@ window.tokensmith = {
   listMaterials: async () => [],
   onMaterialIndexProgress: () => () => {},
   onOllamaPullProgress: () => () => {},
+  resolveChatQuestion: async ({ prompt, selectedPassage }) => ({
+    mode: selectedPassage ? 'contextual' : 'standalone', query: prompt, clarification: '', reasoning: false, calculator: false
+  }),
   sendChatMessage: async (request) => {
     await new Promise((resolve) => setTimeout(resolve, 800))
     return { text: `Test reply. Earlier message IDs: ${request.messages.map((message) => message.id).join(', ') || '(none)'}.\n\nQuestion received:\n\n${request.prompt}${request.selectedPassage ? `\n\nSelected passage from ${request.selectedPassage.messageId}:\n\n${request.selectedPassage.text}\n\nOriginal question: ${request.selectedPassage.question}` : ''}`, sources: [], followUpSuggestions: [] }

@@ -1,3 +1,4 @@
+import { calculateForAnswer, calculatorPrompt, calculatorPlanSchema } from './calculator'
 import { appError, classifyFailure, errorMessage as displayError } from '../../shared/app-errors'
 import { isMacAppStore, assertOllamaManagementAllowed } from '../distribution'
 import { observeModelLoading } from './model-loading'
@@ -47,6 +48,7 @@ import {
   suggestionMaxTokens,
   shouldGenerateFollowUps,
   sourceContextBudgetForRequest,
+  type CalculatorPrompt,
   prepareStudyChatMessages,
   type StudyChatMessage,
   filterSuggestedQuestions
@@ -1002,7 +1004,7 @@ async function runOllamaChatCompletion(
   return text.trim()
 }
 
-async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, modelName: string, signal?: AbortSignal) {
+async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, modelName: string, signal?: AbortSignal, calculator?: CalculatorPrompt) {
   let candidate = request
   const preparationStartedAt = Date.now()
   let preparationDurationMs = 0
@@ -1011,7 +1013,7 @@ async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, m
   const ceiling = effectiveContextLength(request.model, request.modelSettings)
   if (automatic && request.modelSettings) {
     const preparationStarted = performance.now()
-    const full = prepareStudyChatMessages(request)
+    const full = prepareStudyChatMessages(request, calculator)
     preparationDurationMs += performance.now() - preparationStarted
     const needed = full.budget.estimatedPromptTokens + full.budget.answerReserveTokens + full.budget.safetyMarginTokens
     candidate = { ...request, modelSettings: { ...request.modelSettings, contextLengthMode: 'manual',
@@ -1020,7 +1022,7 @@ async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, m
   for (;;) {
     signal?.throwIfAborted()
     const preparationStarted = performance.now()
-    const prepared = prepareStudyChatMessages(candidate)
+    const prepared = prepareStudyChatMessages(candidate, calculator)
     preparationDurationMs += performance.now() - preparationStarted
     // Practice questions use the bounded, estimated source budget: one completion,
     // without a token-generation probe, rewrite, or verification model call.
@@ -1295,6 +1297,7 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
     if (resolution.mode === 'clarify') {
       return { engineId: 'tokensmith', modelName: request.model.name, text: resolution.clarification, sources: [], followUpSuggestions: [] }
     }
+    runtimeRequest = { ...runtimeRequest, calculator: resolution.calculator }
     selected = resolution.reasoning
   }
   const modelSettings = answerReasoningSettings(runtimeRequest.modelSettings, selected)
@@ -1313,7 +1316,24 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
   writeTokenSmithLog('chat_reasoning_selection', {
     modelName, mode, selected, thinking: modelSettings?.thinking === true, maxLength: modelSettings?.maxLength
   })
-  const verified = await verifiedOllamaChat(runtimeRequest, baseUrl, modelName, options.signal)
+  let calculatorResults: CalculatorPrompt | undefined
+  const calculatorSpans: LatencySpan[] = []
+  if (runtimeRequest.calculator && !runtimeRequest.answerToSimplify) {
+    const timer = startLatencySpan('Calculator')
+    const plan = await verifiedOllamaChat(runtimeRequest, baseUrl, modelName, options.signal, calculatorPrompt)
+    const calculation = await calculateForAnswer(plan.messages, messages =>
+      runOllamaChatCompletion(baseUrl, modelName, messages, plan.request.modelSettings, {
+        format: calculatorPlanSchema, thinking: false, temperature: 0, signal: options.signal,
+        maxTokens: Math.min(plan.budget.answerReserveTokens, 2048)
+      }))
+    calculatorSpans.push(timer.finish())
+    if (calculation.clarification) return { engineId: 'tokensmith', modelName: request.model.name,
+      text: calculation.clarification, sources: [], followUpSuggestions: [],
+      latencyTrace: createLatencyTrace(calculatorSpans, request.requestId) }
+    calculatorResults = calculation
+    runtimeRequest = { ...runtimeRequest, retrievedSources: plan.sources }
+  }
+  const verified = await verifiedOllamaChat(runtimeRequest, baseUrl, modelName, options.signal, calculatorResults)
   runtimeRequest = verified.request
   const messages = verified.messages
   const runtimeSettings = runtimeRequest.modelSettings
@@ -1347,7 +1367,7 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
     children: [...verified.preflightSpans, ...(answerCompletionSpan.children ?? [])]
   }
   const answerTrace = createLatencyTrace(
-    [verified.promptPreparationSpan, generationSpan],
+    [...calculatorSpans, verified.promptPreparationSpan, generationSpan],
     request.requestId
   )
   const answer = answerWithOrderedSources(text, runtimeRequest.retrievedSources ?? [])
@@ -1399,7 +1419,7 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
     sources: answer.sources,
     reasoning,
     latencyTrace: createLatencyTrace(
-      [verified.promptPreparationSpan, generationSpan, suggestionSpan],
+      [...calculatorSpans, verified.promptPreparationSpan, generationSpan, suggestionSpan],
       request.requestId
     ),
     followUpSuggestions,

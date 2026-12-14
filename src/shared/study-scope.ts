@@ -1,4 +1,5 @@
-import type { AppStateSnapshot, ChatSource } from './app-state'
+import type { AppStateSnapshot, ChatSource, CourseMaterial } from './app-state'
+import { materialCollectionId } from './collections'
 import type { EmbeddingOptions } from './embedding-settings'
 import type { PracticeSession } from './practice'
 
@@ -17,6 +18,23 @@ export const studyScopeKey = (documents: StudyDocumentRef[]) => [...new Set(docu
 export const scopeRefs = (documents: StudyDocumentRef[]): StudyDocumentRef[] =>
   [...new Map(documents.map(({ materialId, documentId }) => [studyDocumentKey({ materialId, documentId }), { materialId, documentId }])).values()]
 
+export function studyLibraryId(document: StudyDocumentRef & { collectionId?: string }): string {
+  return document.collectionId ?? materialCollectionId(document.materialId) ?? document.materialId
+}
+
+// Keep the first available library from an older mixed selection. A missing
+// document in that library stays selected so Chat can offer recovery.
+export function singleLibraryScope(scope: StudyDocumentRef[], materials: CourseMaterial[], catalog?: StudyDocument[]): StudyDocumentRef[] {
+  if (scope.length < 2) return scope
+  const libraries = new Map(materials.map(item => [item.id, item.collectionId]))
+  const library = (item: StudyDocumentRef) => libraries.get(item.materialId) ?? studyLibraryId(item)
+  const first = library(scope[0])
+  if (scope.every(item => library(item) === first)) return scope
+  const available = new Set(catalog?.map(studyDocumentKey))
+  const selected = library(scope.find(item => available.has(studyDocumentKey(item))) ?? scope[0])
+  return scope.filter(item => library(item) === selected)
+}
+
 export function sourcesInScope(sources: ChatSource[], scope: StudyDocumentRef[]): ChatSource[] {
   const keys = new Set(scope.map(studyDocumentKey))
   return sources.filter(source => source.materialId && source.documentId != null &&
@@ -29,7 +47,7 @@ function sessionUsesScope(session: PracticeSession, key: string) {
 }
 
 export function changeStudyScope(state: AppStateSnapshot, documents: StudyDocumentRef[]): AppStateSnapshot {
-  const scope = scopeRefs(documents)
+  const scope = scopeRefs(singleLibraryScope(documents, state.materials))
   const key = studyScopeKey(scope)
   const practice = state.practice
   const session = practice?.sessions.find(item => item.id === practice.activeSessionId)
@@ -42,11 +60,12 @@ export function changeStudyScope(state: AppStateSnapshot, documents: StudyDocume
 
 // Older chats inherit the former collection selection once; an explicit empty scope stays empty.
 export function initializeStudyScopes(state: AppStateSnapshot, documents: StudyDocument[]): AppStateSnapshot {
-  const initial = state.studyScope ?? scopeRefs(documents.filter(document =>
+  const saved = state.studyScope ?? scopeRefs(documents.filter(document =>
     state.materials.some(material => material.id === document.materialId && material.isActive !== false)))
+  const initial = singleLibraryScope(saved, state.materials, documents)
   const session = state.practice?.sessions.find(item => item.id === state.practice?.activeSessionId)
-  if (state.studyScope && state.conversations.every(chat => chat.documentScope !== undefined) &&
-      (!state.practice || state.practice.draftScope !== undefined) &&
+  if (initial === state.studyScope && state.conversations.every(chat => chat.documentScope !== undefined) &&
+      (!state.practice || (state.practice.draftScope && studyScopeKey(state.practice.draftScope) === studyScopeKey(initial))) &&
       (!session || sessionUsesScope(session, studyScopeKey(initial)))) return state
   return changeStudyScope({ ...state,
     conversations: state.conversations.map(chat => chat.documentScope === undefined ? { ...chat, documentScope: initial } : chat),

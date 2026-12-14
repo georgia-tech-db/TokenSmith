@@ -111,3 +111,31 @@ test('a user-selected scope or existing question is not replaced by a late impor
     assert.equal(next.pendingInitialLibraryId, undefined); assert.deepEqual(next.studyScope, state.studyScope)
   }
 })
+
+test('a mixed saved selection keeps the first available library and preserves the original history', () => {
+  const saved = ['closed/1', 'db/1', 'poems/1', 'db/2'].map(materialId => ({ materialId, documentId: 1 }))
+  const session = { id: 'old', documents: saved, questions: [{ draft: 'My answer' }] }
+  const state = { ...base, studyScope: saved, conversations: [{ id: 'a', documentScope: saved }, { id: 'b', documentScope: saved }],
+    practice: { activeSessionId: 'old', sessions: [session], draftScope: saved, draftTopic: { title: 'Old topic' } } }
+  const catalog = saved.slice(1).reverse()
+  const next = initializeStudyScopes(state, catalog)
+  assert.deepEqual(next.studyScope, [saved[1], saved[3]])
+  assert.deepEqual(next.conversations[0].documentScope, next.studyScope)
+  assert.equal(next.conversations[1], state.conversations[1])
+  assert.deepEqual(next.practice.draftScope, next.studyScope)
+  assert.equal(next.practice.draftTopic, undefined)
+  assert.equal(next.practice.activeSessionId, undefined)
+  assert.equal(next.practice.sessions[0], session)
+  assert.equal(initializeStudyScopes(next, catalog), next)
+})
+
+test('legacy active materials and programmatic selection stay within one library, even with local material IDs', () => {
+  const state = { ...base, materials: [
+    { id: 'first', collectionId: 'db' }, { id: 'other', collectionId: 'poems' }, { id: 'second', collectionId: 'db' }
+  ] }
+  const refs = state.materials.map(({ id }) => ({ materialId: id, documentId: 1 }))
+  const next = initializeStudyScopes(state, refs)
+  assert.deepEqual(next.studyScope, [refs[0], refs[2]])
+  assert.deepEqual(changeStudyScope(next, [refs[1], ...refs]).studyScope, [refs[1]])
+  assert.deepEqual(initializeStudyScopes(changeStudyScope(next, []), refs).studyScope, [])
+})

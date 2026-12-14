@@ -7,7 +7,7 @@ const coverageBuild = process.env.TOKENSMITH_DESKTOP_COVERAGE === '1'
 export default defineConfig({
   main: {
     build: { sourcemap: coverageBuild },
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin({ exclude: ['decimal.js'] })]
   },
   preload: {
     build: { sourcemap: coverageBuild },

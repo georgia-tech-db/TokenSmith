@@ -14,7 +14,7 @@ import { StudyMaterialsPane } from './StudyMaterialsPane'
 import { SourceTray, maxSourceTrayCards } from './SourceTray'
 import { canOpenSource, cleanMaterialTitle, isMarkdownSource, isPdfSource } from './source-display'
 import { useStudyDocuments, type StudyCatalog } from './hooks/useStudyDocuments'
-import { changeStudyScope, initializeStudyScopes, selectInitialLibraryDocuments, studyScopeKey, sourcesInScope, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
+import { changeStudyScope, singleLibraryScope, initializeStudyScopes, selectInitialLibraryDocuments, studyScopeKey, sourcesInScope, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
 import { PracticeChatSuggestions } from './PracticeChatSuggestions'
 import { emptyPracticeState, normalizePracticeState, practiceDiscussionPassage, practiceChatConversation, type PracticeTopic, type PracticeSession, type PracticeQuestion, type PracticeState } from '@shared/practice'
 import { SourceNavigation, type SourceNavigationProps } from './SourceNavigation'
@@ -1244,7 +1244,7 @@ export function App() {
       const next = changeStudyScope(current, session.documents)
       const practice = next.practice ?? emptyPracticeState()
       return { ...next, activeScreen: 'chat', activeConversationId: conversation.id,
-        conversations: [conversation, ...next.conversations],
+        conversations: [{ ...conversation, documentScope: next.studyScope }, ...next.conversations],
         practice: { ...practice, mode: 'chat', activeSessionId: session.id,
           sessions: practice.sessions.map(item => item.id !== session.id ? item : { ...item,
             currentIndex: item.questions.findIndex(value => value.id === question.id) }) } }
@@ -1293,6 +1293,9 @@ export function App() {
     return () => { cancelled = true }
   }, [hasLoadedState, metadataModelKey])
   const studyCatalog = useStudyDocuments(appState.materials, hasLoadedState, collectionList.filter(c => c.loaded).map(c => `${c.id}:${c.indexRevision}`).join('|'))
+  // Guard the first render too, before the loaded catalog repairs older saved selections.
+  const studyScope = useMemo(() => singleLibraryScope(appState.studyScope ?? [], appState.materials, studyCatalog.documents),
+    [appState.studyScope, appState.materials, studyCatalog.documents])
   useEffect(() => {
     if (studyCatalog.status !== 'ready') return
     setAppState(current => selectInitialLibraryDocuments(initializeStudyScopes(current, studyCatalog.documents), studyCatalog.documents))
@@ -2338,7 +2341,7 @@ export function App() {
             progress={generation.api}
             isActive
             onPracticeTopic={practiceTopic} practiceChatDraft={practiceChatDraft}
-            catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope}
+            catalog={studyCatalog} scope={studyScope} onScopeChange={setStudyScope}
             activeConversationId={appState.activeConversationId}
             conversations={appState.conversations}
             materials={appState.materials}
@@ -2369,10 +2372,9 @@ export function App() {
         )}
         {hasLoadedState && activeScreen === 'practice' && <PracticeScreen isActive
           {...studyPanels} onViewLog={openLog}
-          onExtractTopics={extractLibraryTopics}
           state={practiceState} onChange={updatePractice} onCommit={commitPractice} onSaveRecoveryChange={setPracticeHasSaveRecovery} onChat={chatAboutPractice}
           materials={appState.materials} embeddingModels={embeddingModels}
-          catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
+          catalog={studyCatalog} scope={studyScope} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}
           modelSettingsFor={id => modelSettingsFor(appState.settings, id)}
           onSelectModel={selectModel} onConnectCloud={openCloudSetup}
           onManageModels={() => updateAppState(current => ({ ...current, activeScreen: 'models' }))}
@@ -3868,7 +3870,7 @@ function ChatScreen({
     }
 
     try {
-      if (window.tokensmith && (documentScope.length > 0 || activeConversation.practiceReference)) {
+      if (window.tokensmith) {
         const tokensmith = window.tokensmith
         const searchStartedAt = performance.now()
         setPendingStatusText('understanding question ...')
@@ -3884,7 +3886,7 @@ function ChatScreen({
           modelSettings: activeModelSettings
         }, {
           resolve: (request) => tokensmith.resolveChatQuestion(request),
-          search: (query) => {
+          search: !documentScope.length && !activeConversation.practiceReference ? undefined : (query) => {
             const reference = activeConversation.practiceReference
             if (history.length === 0 && reference && passage?.messageId === reference.questionId) {
               return Promise.resolve({ sources: sourcesInScope(reference.sources, documentScope) })
@@ -3914,7 +3916,7 @@ function ChatScreen({
         previewFirstSource(progressId, retrievedSources ?? [], prompt)
         progress.stage(progressId, 'Preparing answer', { inputChars: prompt.length + (retrievedSources ?? []).reduce((n, source) => n + source.excerpt.length, 0), contextual: conversationContextMode === 'contextual' })
         const searchDisplayMs = performance.now() - searchStartedAt
-        if (searchDisplayMs < 450) {
+        if (documentScope.length > 0 && searchDisplayMs < 450) {
           await new Promise((resolve) => window.setTimeout(resolve, 450 - searchDisplayMs))
         }
 
@@ -3951,6 +3953,7 @@ function ChatScreen({
             selectedPassage: passage,
             prompt, answerPrompt: rewrittenRequest?.answerPrompt,
             retrievalQuery: rewrittenRequest?.retrievalQuery,
+            calculator: rewrittenRequest?.calculator,
             conversationContextMode: conversationContextMode === 'clarify' ? undefined : conversationContextMode,
             referenceExchange: rewrittenRequest?.referenceExchange,
             modelSettings: activeModelSettings,
