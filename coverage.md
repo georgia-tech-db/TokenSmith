@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16317/21007 | 77.7% |
-| Renderer only (included above) | 6884/10270 | 67.0% |
-| TypeScript unit + renderer suites alone | 14099/21007 | 67.1% |
+| Frontend / Electron (TypeScript / TSX) | 16391/21074 | 77.8% |
+| Renderer only (included above) | 6955/10340 | 67.3% |
+| TypeScript unit + renderer suites alone | 14170/21074 | 67.2% |
 | Backend (Python) | 3006/3320 | 90.5% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -51,9 +51,9 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-chat-format.ts` | 927/948 | 97.8% |
 | `src/main/engine/study-engine-core.ts` | 86/93 | 92.5% |
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
-| `src/main/index.ts` | 526/764 | 68.8% |
+| `src/main/index.ts` | 526/761 | 69.1% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 771/904 | 85.3% |
+| `src/main/python/python-engine-service.ts` | 774/904 | 85.6% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -76,7 +76,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/CollectionLibrary.tsx` | 102/103 | 99.0% |
 | `src/renderer/src/components/DeviceRecommendationPanel.tsx` | 3/72 | 4.2% |
 | `src/renderer/src/ConversationViewport.tsx` | 162/219 | 74.0% |
-| `src/renderer/src/DocumentFolderPreparation.tsx` | 109/109 | 100.0% |
+| `src/renderer/src/DocumentFolderPreparation.tsx` | 113/113 | 100.0% |
 | `src/renderer/src/ErrorMessageLine.tsx` | 3/3 | 100.0% |
 | `src/renderer/src/GenerationStatus.tsx` | 40/40 | 100.0% |
 | `src/renderer/src/hooks/useDeviceCapabilities.ts` | 37/41 | 90.2% |
@@ -89,7 +89,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/latency-plan.ts` | 245/247 | 99.2% |
 | `src/renderer/src/library-documents.ts` | 53/53 | 100.0% |
 | `src/renderer/src/LibraryPreparationStatus.tsx` | 35/35 | 100.0% |
-| `src/renderer/src/LibraryWorkspace.tsx` | 300/308 | 97.4% |
+| `src/renderer/src/LibraryWorkspace.tsx` | 299/308 | 97.1% |
 | `src/renderer/src/main.tsx` | 12/12 | 100.0% |
 | `src/renderer/src/markdown-source.ts` | 107/107 | 100.0% |
 | `src/renderer/src/MarkdownSourceViewer.tsx` | 94/148 | 63.5% |
@@ -103,7 +103,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/PracticeFeedbackView.tsx` | 16/28 | 57.1% |
 | `src/renderer/src/PracticePacks.tsx` | 4/13 | 30.8% |
 | `src/renderer/src/PracticeQuestionView.tsx` | 38/47 | 80.9% |
-| `src/renderer/src/PracticeScreen.tsx` | 455/511 | 89.0% |
+| `src/renderer/src/PracticeScreen.tsx` | 520/577 | 90.1% |
 | `src/renderer/src/PracticeTopicPicker.tsx` | 163/172 | 94.8% |
 | `src/renderer/src/PreparationModels.tsx` | 73/73 | 100.0% |
 | `src/renderer/src/PreparationProgressText.tsx` | 14/14 | 100.0% |
@@ -119,7 +119,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/SourceNavigation.tsx` | 22/23 | 95.7% |
 | `src/renderer/src/SourcePane.tsx` | 29/29 | 100.0% |
 | `src/renderer/src/SourceRecovery.tsx` | 13/13 | 100.0% |
-| `src/renderer/src/SourceTray.tsx` | 66/74 | 89.2% |
+| `src/renderer/src/SourceTray.tsx` | 69/74 | 93.2% |
 | `src/renderer/src/StudyDocumentPicker.tsx` | 41/41 | 100.0% |
 | `src/renderer/src/StudyHeader.tsx` | 21/21 | 100.0% |
 | `src/renderer/src/StudyMaterialsPane.tsx` | 29/29 | 100.0% |
@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 52f7236d3fd24607391c162c5fdda57815932bcb
+Measured commit: 18e1c5beb2ac0c1be0c6a26fe03338679cf20155
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49319984125)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49371694030)
