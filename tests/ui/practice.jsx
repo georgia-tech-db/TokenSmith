@@ -60,6 +60,7 @@ let state = JSON.parse(sessionStorage.getItem(storageKey) || 'null') || {
 const calls = []
 const progressListeners = new Set()
 let questionCalls = 0
+const pendingQuestions = new Map()
 const sourceFor = (document, index) => ({
   title: document.title, documentTitle: document.title, materialId: document.materialId, documentId: document.documentId,
   path: document.path, chunkId: `chunk.${index}`, sectionHeader: 'Ancestor paths', locator: 'Ancestor paths',
@@ -67,6 +68,7 @@ const sourceFor = (document, index) => ({
   context: 'The ancestor path allows a split to propagate to parent nodes.', lineFrom: 1, lineTo: 4
 })
 window.practiceTest = { calls, state: () => state,
+  releaseQuestion: id => pendingQuestions.get(id)(),
   removeLocalModel: () => progressListeners.forEach(listener => listener({ model: 'ui-test', status: 'removed', percent: 0 })),
   disconnectCloud: () => { state.models = state.models.map(model => model.id === 'cloud' ? { ...model, status: 'needsRuntime', cloudCredentialStatus: 'reconnect' } : model); sessionStorage.setItem(storageKey, JSON.stringify(state)) } }
 window.tokensmith = {
@@ -87,7 +89,7 @@ window.tokensmith = {
   },
   listEngines: async () => [], listMaterials: async () => state.materials,
   onMaterialIndexProgress: () => () => {}, onOllamaPullProgress: listener => { progressListeners.add(listener); return () => progressListeners.delete(listener) },
-  cancelChatRequest: async id => { calls.push({ kind: 'cancel', id }); return true },
+  cancelChatRequest: async id => { calls.push({ kind: 'cancel', id }); pendingQuestions.get(id)?.(); return true },
   studyDocuments: async () => {
     if (params.has('catalog-error')) throw new Error('The document catalog is temporarily unavailable.')
     return documents
@@ -127,7 +129,10 @@ window.tokensmith = {
     const preparing = kind === 'true_false_question'
     calls.push({ kind, request })
     if (preparing) questionCalls++
-    await new Promise(resolve => setTimeout(resolve, params.has('slow-model') ? 2000 : 100))
+    if (preparing && questionCalls > 1 && params.has('hold-next')) {
+      await new Promise(resolve => pendingQuestions.set(request.requestId, resolve))
+      pendingQuestions.delete(request.requestId)
+    } else await new Promise(resolve => setTimeout(resolve, params.has('slow-model') ? 2000 : 100))
     if (preparing && questionCalls === 1 && params.has('error-first')) throw new Error('Test first question failed.')
     // The second question is prepared ahead while the first is on screen, then again in view when Next is pressed. Both fail.
     if (preparing && (questionCalls === 2 || questionCalls === 3) && params.has('error-next')) throw new Error('Test model disconnected. Try preparing the next question again.')

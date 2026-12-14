@@ -64,6 +64,15 @@ interface Props extends StudyPanels {
   progress: GenerationProgressApi
 }
 
+// Preparing a question the student might never open must not issue a paid cloud request.
+function canPrefetch(model: LocalModel | undefined) {
+  if (!model || model.status !== 'ready' || model.engine !== 'ollama') return false
+  if (/[:-]cloud(?:$|:)/i.test(model.ollamaModelName ?? '')) return false
+  if (!model.ollamaBaseUrl) return true
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(model.ollamaBaseUrl).hostname) }
+  catch { return false }
+}
+
 type SaveAction = { sessionId: string; kind: 'import' | 'response' | 'completion' | 'navigation' }
 export function PracticeScreen(props: Props) {
   const { state, onChange, isActive, models, catalog, settings, progress } = props
@@ -90,6 +99,7 @@ export function PracticeScreen(props: Props) {
   const operation = useRef<{ id: string; controller: AbortController; sessionId: string; scopeKey: string } | null>(null)
   // The next question is generated while the current one is on screen and saved when the student asks for it.
   type Generated = { prepared: PracticeSession; generated: PracticeQuestion | null; generationMs: number; cursor: (current: PracticeSession) => PracticeSession }
+  const prefetchFor = useRef<string | null>(null)
   const prefetch = useRef<{ id: string; controller: AbortController; sessionId: string; modelId: string; scopeKey: string
     sources: ChatSource[]; settled: boolean; result: Promise<Generated | undefined> } | null>(null)
   const session = state.sessions.find(item => item.id === state.activeSessionId)
@@ -136,9 +146,10 @@ export function PracticeScreen(props: Props) {
     props.onScopeChange(scope)
   }
   function cancelPrefetch() {
+    prefetchFor.current = null
     const job = prefetch.current
     prefetch.current = null
-    if (job) { job.controller.abort(); void window.tokensmith?.cancelChatRequest(job.id).catch(() => {}) }
+    if (job && !job.settled) { job.controller.abort(); void window.tokensmith?.cancelChatRequest(job.id).catch(() => {}) }
   }
   function stop() {
     setAutoNext(undefined)
@@ -330,7 +341,7 @@ export function PracticeScreen(props: Props) {
   }
   function generate(target: PracticeSession) {
     setAutoNext(undefined)
-    if (target.assessment || retryDelay > 0 || studyScopeKey(target.documents) !== scopeKey) return
+    if (target.assessment || mixedSession || retryDelay > 0 || studyScopeKey(target.documents) !== scopeKey) return
     if (!practiceTopics(target).length) { chooseSession(); return }
     if (practiceTopics(target).every(t => t.prepared) && !practiceQuestionPlan(target).source) {
       updateSession(target.id, current => ({ ...current, sourcesExhausted: true }))
@@ -340,14 +351,15 @@ export function PracticeScreen(props: Props) {
       setError(appError('TS-LIB-001').message); return
     }
     sourcePreview.dismiss()
-    const ready = prefetch.current?.sessionId === target.id && prefetch.current.modelId === target.modelId ? prefetch.current : undefined
+    const ready = prefetch.current?.sessionId === target.id && prefetch.current.modelId === target.modelId &&
+      prefetch.current.scopeKey === scopeKey ? prefetch.current : undefined
     void perform(target, 'Preparing question', async (client, id, signal) => {
       if (ready) {
         if (!ready.settled) readWhileWaiting(id, ready.sources)
         const result = await ready.result
         if (prefetch.current === ready) prefetch.current = null
-        if (result) return result
         signal.throwIfAborted()
+        if (result) return result
       }
       return ask(client, target, id, signal, (cursor, candidates) => {
         if (operation.current?.id !== id || signal.aborted) return
@@ -356,6 +368,8 @@ export function PracticeScreen(props: Props) {
         readWhileWaiting(id, candidates)
       })
     }, ({ prepared, generated, generationMs, cursor }) => {
+      // Only a newly generated question can start another request. Give a recovering model a break after a retry.
+      prefetchFor.current = generated && !error ? generated.id : null
       updateSession(target.id, current => generated
         ? { ...cursor(current), topic: prepared.topic, topics: prepared.topics, questionTargetAnswer: undefined,
           questions: [...current.questions, { ...generated, generationMs, item: { id: generated.id, version: '1', keyVersion: '1', origin: 'generated' as const } }], currentIndex: current.questions.length }
@@ -386,7 +400,7 @@ export function PracticeScreen(props: Props) {
     if (prefetch.current || operation.current || target.assessment || !window.tokensmith) return
     if (!practiceTopics(target).every(t => t.prepared) || !practiceQuestionPlan(target).source) return
     const selectedModel = models.find(item => item.id === target.modelId)
-    if (!selectedModel || selectedModel.status !== 'ready') return
+    if (!selectedModel || !canPrefetch(selectedModel)) return
     if (!target.documents.every(doc => documents.some(available => studyDocumentKey(available) === studyDocumentKey(doc)))) return
     const id = crypto.randomUUID()
     const controller = new AbortController()
@@ -400,16 +414,16 @@ export function PracticeScreen(props: Props) {
       }).finally(() => { job.settled = true }) }
     prefetch.current = job
   }
-  // One question ahead per shown question. Leaving Practice cancels it so Chat never waits behind it.
-  const prefetched = useRef<string>()
   useEffect(() => {
     const job = prefetch.current
-    if (job && (!isActive || !session || job.sessionId !== session.id || job.modelId !== session.modelId || job.scopeKey !== scopeKey)) cancelPrefetch()
-    if (!isActive || !session || fixedQuestions || !question || answered(question) || pending || session.currentIndex !== session.questions.length - 1) return
-    if (prefetched.current === question.id) return
-    prefetched.current = question.id
+    if (job && (!isActive || !session || mixedSession || job.sessionId !== session.id ||
+      job.modelId !== session.modelId || job.scopeKey !== scopeKey || !canPrefetch(model))) cancelPrefetch()
+    if (pending || !question || prefetchFor.current !== question.id) return
+    prefetchFor.current = null
+    if (!isActive || document.hidden || !session || fixedQuestions || mixedSession || reviewOpen || answered(question) ||
+      session.currentIndex !== session.questions.length - 1 || studyScopeKey(session.documents) !== scopeKey) return
     prefetchNext(session)
-  }, [isActive, session?.id, session?.modelId, scopeKey, question?.id, pending])
+  }, [isActive, session?.id, session?.modelId, scopeKey, mixedSession, model, question?.id, pending, reviewOpen])
   function start(topic: PracticeTopic, topics?: PracticeTopic[]) {
     if (!isActive || session || !model || !available || operation.current || submitting.current || unsaved || !scopeReady || !topic.title.trim()) return
     const scope = documents.filter(item => selected.includes(studyDocumentKey(item)))
