@@ -697,12 +697,22 @@ def indexed_chunks(
 
     def fit(text, original, depth=0):
         candidate = original if text == original['text'] else {**original, 'text': text, 'chunkSize': len(text)}
-        if existing_embedding_signatures is not None and chunk_signature(path, candidate) in existing_embedding_signatures:
+        keywords = original.get('keywords')
+        if not keywords and existing_embedding_signatures is not None and chunk_signature(path, candidate) in existing_embedding_signatures:
             log_event('chunk_embedding_skipped', path=str(path), embeddingModel=embedding_model)
             return [(text, None)]
         try:
             log_event('chunk_embedding_start', path=str(path), chars=len(text), embeddingModel=embedding_model)
-            vector = embed_text(text)
+            # Never split a source to fit optional metadata. Oversized passages
+            # keep their search terms in the lexical index alone.
+            augmented = f'{text}\n{keywords}' if keywords and candidate is original else None
+            if augmented and len(augmented.encode('utf-8')) <= budget:
+                try:
+                    vector = embed_text(augmented)
+                except EmbeddingInputTooLong:
+                    vector = embed_text(text)
+            else:
+                vector = embed_text(text)
             log_event('chunk_embedding_success', path=str(path), embeddingModel=embedding_model)
             return [(text, vector)]
         except EmbeddingInputTooLong:
@@ -755,6 +765,7 @@ def indexed_chunks(
                 "chunkIndex": len(indexed) + 1,
                 "chunkSize": chunk.get("chunkSize"),
                 "sectionHeader": chunk.get("sectionHeader"),
+                "keywords": chunk.get("keywords") if part_index == 1 else None,
                 "tokensmithChunkId": chunk.get("tokensmithChunkId"),
                 "tokensmithChapter": chunk.get("tokensmithChapter"),
                 "tokensmithChunkKind": chunk.get("tokensmithChunkKind"),
@@ -1660,7 +1671,7 @@ def source_row_text(row: Dict[str, Any], *, strip_exercises: bool = False) -> st
     if strip_exercises:
         text = strip_embedded_exercise_text(text)
     metadata = " ".join(
-        str(row.get(key) or "") for key in ("section_header", "document_title", "material_title")
+        str(row.get(key) or "") for key in ("section_header", "document_title", "material_title", "keywords")
     )
     return f"{metadata} {text}"
 

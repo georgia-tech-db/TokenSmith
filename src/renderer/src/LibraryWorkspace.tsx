@@ -166,7 +166,7 @@ export function LibraryWorkspace(props: Props) {
         failure.code === 'TS-FILE-002' ? 'Locate file or folder and resume' : 'Choose replacement file', run: locateInput },
       retry: failedAction === 'extract' && error && props.onExtractTopics ? { label: 'Retry topic extraction', run: async () => { await props.onExtractTopics!(selected.id, modelId); setError('') } } : { label: 'Resume preparation', run: resumeSelected },
       basic: { label: 'Use Basic Chunking and resume', run: () => {
-        const next = { ...preparation, mode: 'basic' as const, extractTopics: false }
+        const next = { ...preparation, mode: 'basic' as const, extractTopics: false, plainLanguageTerms: false }
         setModeChosen(true); setPreparation(next); start(next, undefined, true)
       } },
       'choose-model': { label: searchFailure ? 'Choose search model' : 'Choose preparation model', run: focusModel },
@@ -302,6 +302,7 @@ export function LibraryWorkspace(props: Props) {
                 }}>{chunk.pageStart ? `Page ${chunk.pageStart}${chunk.pageEnd !== chunk.pageStart ? `–${chunk.pageEnd}` : ''}` : `Lines ${chunk.lineFrom}–${chunk.lineTo}`} ↗</button></header>
                 <small>{chunk.tokensmithChunkKind}{(chunk.parts || 0) > 1 ? ` · Part ${chunk.part} of ${chunk.parts}` : ''}</small>
                 <div className="library-source-text"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{chunk.text}</ReactMarkdown></div>
+                {chunk.keywords && <details><summary>Plain-language search terms</summary><p>{chunk.keywords}</p></details>}
                 {chunk.reason && <details><summary>Why this boundary?</summary><p>{chunk.reason}</p></details>}
               </article>)}
             </>}
