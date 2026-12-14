@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16391/21074 | 77.8% |
-| Renderer only (included above) | 6955/10340 | 67.3% |
-| TypeScript unit + renderer suites alone | 14170/21074 | 67.2% |
+| Frontend / Electron (TypeScript / TSX) | 16430/21115 | 77.8% |
+| Renderer only (included above) | 6961/10345 | 67.3% |
+| TypeScript unit + renderer suites alone | 14212/21115 | 67.3% |
 | Backend (Python) | 3006/3320 | 90.5% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -53,7 +53,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 526/761 | 69.1% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 774/904 | 85.6% |
+| `src/main/python/python-engine-service.ts` | 771/904 | 85.3% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -97,13 +97,13 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/MessageAvatar.tsx` | 7/7 | 100.0% |
 | `src/renderer/src/MessageComposer.tsx` | 25/25 | 100.0% |
 | `src/renderer/src/MessageText.tsx` | 72/75 | 96.0% |
-| `src/renderer/src/practice-client.ts` | 119/119 | 100.0% |
+| `src/renderer/src/practice-client.ts` | 120/120 | 100.0% |
 | `src/renderer/src/PracticeChatSuggestions.tsx` | 4/51 | 7.8% |
 | `src/renderer/src/PracticeComposer.tsx` | 48/48 | 100.0% |
 | `src/renderer/src/PracticeFeedbackView.tsx` | 16/28 | 57.1% |
 | `src/renderer/src/PracticePacks.tsx` | 4/13 | 30.8% |
 | `src/renderer/src/PracticeQuestionView.tsx` | 38/47 | 80.9% |
-| `src/renderer/src/PracticeScreen.tsx` | 520/577 | 90.1% |
+| `src/renderer/src/PracticeScreen.tsx` | 524/581 | 90.2% |
 | `src/renderer/src/PracticeTopicPicker.tsx` | 163/172 | 94.8% |
 | `src/renderer/src/PreparationModels.tsx` | 73/73 | 100.0% |
 | `src/renderer/src/PreparationProgressText.tsx` | 14/14 | 100.0% |
@@ -116,7 +116,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/SelectedPassagePreview.tsx` | 2/15 | 13.3% |
 | `src/renderer/src/source-display.ts` | 18/18 | 100.0% |
 | `src/renderer/src/source-navigation.ts` | 30/30 | 100.0% |
-| `src/renderer/src/SourceNavigation.tsx` | 22/23 | 95.7% |
+| `src/renderer/src/SourceNavigation.tsx` | 23/23 | 100.0% |
 | `src/renderer/src/SourcePane.tsx` | 29/29 | 100.0% |
 | `src/renderer/src/SourceRecovery.tsx` | 13/13 | 100.0% |
 | `src/renderer/src/SourceTray.tsx` | 69/74 | 93.2% |
@@ -126,7 +126,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/StudySidebar.tsx` | 37/46 | 80.4% |
 | `src/renderer/src/ThemePicker.tsx` | 46/46 | 100.0% |
 | `src/renderer/src/useRetryDelay.ts` | 15/15 | 100.0% |
-| `src/shared/app-errors.ts` | 175/175 | 100.0% |
+| `src/shared/app-errors.ts` | 176/176 | 100.0% |
 | `src/shared/app-state.ts` | 0/0 | — |
 | `src/shared/bridge.ts` | 0/0 | — |
 | `src/shared/chat-model-selection.ts` | 41/41 | 100.0% |
@@ -160,7 +160,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/shared/practice.ts` | 238/238 | 100.0% |
 | `src/shared/preparation-progress.ts` | 54/54 | 100.0% |
 | `src/shared/preparation.ts` | 82/82 | 100.0% |
-| `src/shared/quiz.ts` | 116/116 | 100.0% |
+| `src/shared/quiz.ts` | 151/151 | 100.0% |
 | `src/shared/reasoning.ts` | 20/20 | 100.0% |
 | `src/shared/retired-model-state.ts` | 31/31 | 100.0% |
 | `src/shared/retrieval-budget.ts` | 23/23 | 100.0% |
@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 18e1c5beb2ac0c1be0c6a26fe03338679cf20155
+Measured commit: e47dbc60aaa517097888169fdd7cda1f570fdecb
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49371694030)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49377756383)
