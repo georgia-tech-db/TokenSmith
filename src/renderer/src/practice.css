@@ -191,7 +191,6 @@
 
 .practice-complete-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 
-.practice-topic-extraction { margin-bottom: 20px; }
 
 .practice-pack-response legend, .guided-reason { font-weight: 650; }
 .practice-pack-response textarea {

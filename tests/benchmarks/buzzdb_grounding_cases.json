@@ -139,5 +139,59 @@
       "virtual function call",
       "instruction cache and branch predictor"
     ]
+  },
+  {
+    "id": "plain_dirty_page",
+    "category": "plain_language",
+    "question": "When memory fills up, what has to happen before a dirty page can be thrown out?",
+    "referenceAnswer": "The buffer manager must write the modified page back to disk before reusing its frame. Otherwise the changes would be lost.",
+    "topK": 8,
+    "expectedChunkIds": ["ch05.097"],
+    "requiredContext": ["flushed before its frame can be reused"]
+  },
+  {
+    "id": "plain_large_scan",
+    "category": "plain_language",
+    "question": "Why can scanning a huge table once push useful pages out of the cache?",
+    "referenceAnswer": "A long scan fills the cache with pages that are used once. LRU keeps those recent pages and removes older ones that may be needed again.",
+    "topK": 8,
+    "expectedChunkIds": ["ch05.119"],
+    "requiredContext": ["pushes out older pages from the cache"]
+  },
+  {
+    "id": "plain_write_order",
+    "category": "plain_language",
+    "question": "Why do we save the log before writing a changed page to disk?",
+    "referenceAnswer": "The log records must be durable first so the database has the information it needs to recover after a crash.",
+    "topK": 8,
+    "expectedChunkIds": ["ch06.096"],
+    "requiredContext": ["before the changed data pages themselves are written"]
+  },
+  {
+    "id": "plain_wide_tree",
+    "category": "plain_language",
+    "question": "Why does a tree with more children per node need fewer disk reads?",
+    "referenceAnswer": "With more children per node, the tree needs fewer levels to cover the same keys. A lookup therefore visits fewer pages.",
+    "topK": 8,
+    "expectedChunkIds": ["ch09.101"],
+    "requiredContext": ["traverse fewer levels to reach the leaves"]
+  },
+  {
+    "id": "plain_linked_leaves",
+    "category": "plain_language",
+    "question": "Why do we link the leaves of a B+ tree together for a range scan?",
+    "referenceAnswer": "Once the first matching key is found, a range scan can walk the leaves in order without repeatedly going back up the tree.",
+    "topK": 8,
+    "expectedChunkIds": ["ch09.102"],
+    "requiredContext": ["the entire scan happens at one level of the tree"]
+  },
+  {
+    "id": "plain_columns",
+    "category": "plain_language",
+    "question": "Why store one column together if a report only needs a few columns?",
+    "referenceAnswer": "A column store can read just the columns used by the report. This avoids fetching unrelated fields and reduces disk I/O.",
+    "topK": 8,
+    "expectedChunkIds": ["ch15.039"],
+    "requiredContext": ["the query needs 2 out of 8 columns"]
   }
 ]

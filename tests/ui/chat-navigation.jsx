@@ -30,6 +30,9 @@ window.tokensmith = {
   listEngines: async () => [], listMaterials: async () => [],
   onMaterialIndexProgress: () => () => {}, onOllamaPullProgress: () => () => {},
   getOllamaStatus: async () => ({running:true,models:[]}),
+  resolveChatQuestion: async ({ prompt }) => ({
+    mode: 'standalone', query: prompt, clarification: '', reasoning: false, calculator: false
+  }),
   sendChatMessage: request => new Promise((resolve,reject) => {
     callCount++
     pending.push({resolve,reject,prompt:request.prompt})

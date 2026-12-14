@@ -30,6 +30,8 @@
 .library-preparation-settings summary span { margin-left: auto; font-size: 0.8571rem; color: var(--muted); }
 .library-preparation-settings[open] > :not(summary) { margin-top: 16px; }
 .library-preparation-settings p { font-size: 0.9286rem; }
+.preparation-models .library-preparation-toggle { display: flex; gap: 8px; align-items: center; margin-top: 16px; }
+.library-preparation-toggle input { width: 17px; height: 17px; margin: 0; accent-color: var(--green); }
 .library-collection-row { display: flex; align-items: start; justify-content: space-between; gap: 22px; padding: 24px 0; border-bottom: 1px solid var(--line); }
 .library-collection-row > div:first-child { min-width: 0; }
 .library-title { text-align: left; font-size: 1.2857rem; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; overflow-wrap: anywhere; }
@@ -112,6 +114,7 @@
 
 
 .folder-preparation-source { max-width: 480px; margin: 20px 0 24px; }
+.folder-preparation-pickers { display: flex; gap: 12px; }
 .folder-preparation .folder-preparation-choose { width: 100%; min-height: 56px; justify-content: center; gap: 12px; font-size: 1rem; }
 .folder-preparation-selected-path { margin: 10px 0 0; overflow-wrap: anywhere; color: var(--muted); font-size: .9rem; }
 

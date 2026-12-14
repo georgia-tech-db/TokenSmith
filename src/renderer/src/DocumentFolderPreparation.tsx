@@ -1,4 +1,4 @@
-import { FolderOpen, Plus, X } from 'lucide-react'
+import { FileText, FolderOpen, Plus, X } from 'lucide-react'
 import { libraryNameKey, uniqueLibraryName } from '@shared/library-name'
 import { useEffect, useId, useRef, useState } from 'react'
 import { defaultPreparation, preparationGenerator, preparationSearchModel, type PreparationSettings } from '@shared/preparation'
@@ -30,30 +30,31 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
   const submit = useRef<((value: PreparedFolder) => Promise<void>) | undefined>(undefined)
   const pending = useRef(false)
   const selectionSequence = useRef(0)
+  const sourceKind = useRef<'document' | 'folder'>('document')
   const resolve = useRef<((value: PreparedFolder) => void) | undefined>(undefined)
   useEffect(() => () => { selectionSequence.current++; resolve.current?.({ canceled: true }) }, [])
   async function pick(createLibrary = false, names: string[] = [], onConfirm?: (value: PreparedFolder) => Promise<void>): Promise<PreparedFolder> {
     if (pending.current) return { canceled: true }
-    const picked = createLibrary ? undefined : await window.tokensmith!.pickDocumentFolder()
-    if (!createLibrary && (!picked?.path || picked.canceled)) return { canceled: true }
     resolve.current?.({ canceled: true })
     setCreatingLibrary(createLibrary); setExistingNames(names); setError(''); editedName.current = false
     selectionSequence.current++; submit.current = onConfirm
     const generator = preparationGenerator(options.models, options.selectedModelId) ?? preparationGenerator(options.models)
-    setName(picked?.title || ''); setSettings({ ...defaultPreparation(), modelId: generator?.id }); setModeChosen(false); setFolder(picked); setOpen(true)
+    sourceKind.current = 'document'
+    setName(''); setSettings({ ...defaultPreparation(), modelId: generator?.id }); setModeChosen(false); setFolder(undefined); setOpen(true)
     setEmbeddingId(options.selectedEmbeddingModelId || preparationSearchModel(options.models)?.id || '')
     return new Promise(done => { resolve.current = done })
   }
-  async function chooseFolder() {
+  async function chooseSource(kind = sourceKind.current) {
+    sourceKind.current = kind
     const sequence = ++selectionSequence.current
     setChoosing(true); setPickerFailed(false); setError('')
     try {
-      const picked = await window.tokensmith!.pickDocumentFolder()
+      const picked = await (kind === 'folder' ? window.tokensmith!.pickMaterialFolder() : window.tokensmith!.pickDocumentFolder())
       if (sequence !== selectionSequence.current) return
       if (picked.canceled || !picked.path) return
       setFolder(picked)
       if (!editedName.current) setName(creatingLibrary ? uniqueLibraryName(picked.title || 'Library', existingNames) : picked.title || 'Document Folder')
-    } catch (reason) { if (sequence === selectionSequence.current) { setPickerFailed(true); setError(reason instanceof Error ? reason.message : 'Could not select the folder.') } }
+    } catch (reason) { if (sequence === selectionSequence.current) { setPickerFailed(true); setError(reason instanceof Error ? reason.message : 'Could not select documents.') } }
     finally { if (sequence === selectionSequence.current) setChoosing(false) }
   }
   const duplicate = creatingLibrary && existingNames.some(existing => libraryNameKey(existing) === libraryNameKey(name))
@@ -79,7 +80,10 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
     <h2>{creatingLibrary ? 'Create New Library' : 'Add documents'}</h2>
     <fieldset disabled={submitting} className="folder-preparation-fields">
     <div className="folder-preparation-source">
-      <button type="button" className={`${folder?.path ? 'secondary-action' : 'primary-action'} folder-preparation-choose`} disabled={choosing} onClick={() => void chooseFolder()}><FolderOpen size={22} aria-hidden="true" />{choosing ? 'Choosing…' : 'Choose folder or file'}</button>
+      <div className="folder-preparation-pickers">
+        <button type="button" className="secondary-action folder-preparation-choose" disabled={choosing} onClick={() => void chooseSource('document')}><FileText size={22} aria-hidden="true" />Choose file</button>
+        <button type="button" className="secondary-action folder-preparation-choose" disabled={choosing} onClick={() => void chooseSource('folder')}><FolderOpen size={22} aria-hidden="true" />Choose folder</button>
+      </div>
       {folder?.path && <p className="folder-preparation-selected-path">{folder.path}</p>}
     </div>
     <label className="folder-preparation-name">Name<input value={name} maxLength={200} onChange={event => { editedName.current = true; setName(event.target.value) }} /></label>
@@ -101,7 +105,7 @@ export function useDocumentFolderPreparation(options: LibraryModelOptions = { mo
     </div></div>
     <PreparationModels {...options} settings={settings} onSettings={setSettings} embeddingId={embeddingId} onEmbedding={setEmbeddingId} />
     {error && (pickerFailed ? <RecoveryNotice failure={classifyFailure(error, 'file')} actions={{
-      locate: { label: 'Choose another file or folder', run: chooseFolder }, retry: { label: 'Retry file selection', run: chooseFolder }
+      locate: { label: 'Choose another file or folder', run: () => chooseSource() }, retry: { label: 'Retry file selection', run: () => chooseSource() }
     }} /> : <p className="library-status-box" role="alert"><ErrorMessageLine code={submitCode ?? 'TS-APP-999'}>{submitMessage}</ErrorMessageLine></p>)}
     {!error && confirmationHint && <p id={confirmationHintId} className="library-status-box" role={duplicate ? 'alert' : 'status'}>
       {choosing ? confirmationHint : <ErrorMessageLine code="TS-LIB-008">{confirmationHint}</ErrorMessageLine>}

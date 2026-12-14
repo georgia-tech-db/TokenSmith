@@ -23,7 +23,7 @@ import { StudySidebar } from './StudySidebar'
 import { StudyMaterialsPane } from './StudyMaterialsPane'
 import { SourceTray, maxSourceTrayCards } from './SourceTray'
 import type { StudyCatalog } from './hooks/useStudyDocuments'
-import { studyDocumentKey, studyScopeKey, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
+import { singleLibraryScope, studyDocumentKey, studyScopeKey, studyLibraryId, scopeRefs, type StudyDocumentRef } from '@shared/study-scope'
 import { PracticeQuestionView, PracticeTopicView } from './PracticeQuestionView'
 import { PracticeTopicPicker } from './PracticeTopicPicker'
 import { PracticeActions, PracticeComposer } from './PracticeComposer'
@@ -58,7 +58,6 @@ interface Props extends StudyPanels {
   onSelectModel: (id: string) => void
   onConnectCloud: (model?: LocalModel) => void
   onManageModels: () => void
-  onExtractTopics?: (id: string, modelId?: string) => Promise<void>
   onOpenLibrary: () => void
   readSource: (source: ChatSource) => Promise<AnswerSourceDocument>
   SourceReader: ComponentType<SourceReaderProps>
@@ -122,6 +121,8 @@ export function PracticeScreen(props: Props) {
   const scope = props.scope
   const scopeKey = studyScopeKey(scope)
   const selected = scope.map(studyDocumentKey)
+  const selectedLibrary = scope.length ? props.materials.find(m => m.id === scope[0].materialId)?.collectionId ?? studyLibraryId(scope[0]) : undefined
+  const mixedSession = session && !session.assessment && singleLibraryScope(session.documents, props.materials).length !== session.documents.length
   useEffect(() => {
     // A successful catalog load is authoritative for a new practice selection.
     // Saved sessions keep their original evidence, including closed libraries.
@@ -222,7 +223,7 @@ export function PracticeScreen(props: Props) {
       // Only a newly saved answer may start the countdown; reviewing saved answers never does.
       if (!updated.assessment && !practiceQuestionPlan(updated).source) {
         updateSession(updated.id, s => ({ ...s, sourcesExhausted: true }))
-      } else if (!updated.assessment && settings.application.practiceAutoAdvance && updated.currentIndex === updated.questions.length - 1) {
+      } else if (!updated.assessment && !mixedSession && settings.application.practiceAutoAdvance && updated.currentIndex === updated.questions.length - 1) {
         setAutoNext({ sessionId: updated.id, questionId: updated.questions[updated.currentIndex].id })
       }
     } catch (reason) {
@@ -329,7 +330,7 @@ export function PracticeScreen(props: Props) {
   }
   function generate(target: PracticeSession) {
     setAutoNext(undefined)
-    if (target.assessment || retryDelay > 0) return
+    if (target.assessment || retryDelay > 0 || studyScopeKey(target.documents) !== scopeKey) return
     if (!practiceTopics(target).length) { chooseSession(); return }
     if (practiceTopics(target).every(t => t.prepared) && !practiceQuestionPlan(target).source) {
       updateSession(target.id, current => ({ ...current, sourcesExhausted: true }))
@@ -496,7 +497,7 @@ export function PracticeScreen(props: Props) {
       (item.assessment ? ` · revision ${item.assessment.version}` : '') })) }))
   const busy = Boolean(pending) || saving || Boolean(unsaved)
   const nextIndex = (session?.currentIndex ?? 0) + 1
-  const canAdvance = (!question || answered(question)) && (fixedQuestions || (available && scopeReady && !retryDelay))
+  const canAdvance = (!question || answered(question)) && (fixedQuestions || (mixedSession ? nextIndex < questionCount : available && scopeReady && !retryDelay))
   return <div className={`view-frame study-frame practice-frame ${sidebarOpen ? 'has-history' : ''} ${materialsOpen && !fixedQuestions ? 'has-materials' : ''}`} hidden={!isActive} aria-busy={Boolean(pending)}>
     {sidebarOpen && <StudySidebar mode="practice" activeId={session?.id} groups={historyGroups}
       onNew={() => chooseSession()} onSelect={chooseSession} onRename={(id, title) => updateSession(id, current => ({ ...current, title }))}
@@ -554,7 +555,7 @@ export function PracticeScreen(props: Props) {
             <button type="button" className="study-action-button" disabled={session.currentIndex === 0 || (locked && session.questions[session.currentIndex - 1]?.feedback === 'immediate') || busy} onClick={() => continueQuestion(session.currentIndex - 1)}><ArrowLeft size={16} />Previous</button>
             <div className="practice-quiz-next-actions">
             {question && !fixedQuestions && <PracticeActions onChat={() => chatAbout(question)} />}
-            {(nextIndex < questionCount || (!fixedQuestions && !completed)) &&
+            {(nextIndex < questionCount || (!fixedQuestions && !mixedSession && !completed)) &&
               <button type="button" className="study-action-button" disabled={busy || !canAdvance}
                 onClick={() => fixedQuestions || nextIndex < questionCount ? continueQuestion(nextIndex) : generate(session)}>
                 {pending ? 'Preparing question…'
@@ -562,12 +563,11 @@ export function PracticeScreen(props: Props) {
             </div>
           </nav>
         </ConversationViewport>
-      </> : <div className="practice-scroll"><PracticeTopicPicker isActive={isActive && !state.draftTopic} ready={scopeReady} busy={busy}
+      </> : <div className="practice-scroll"><PracticeTopicPicker key={selectedLibrary} isActive={isActive && !state.draftTopic} ready={scopeReady} busy={busy}
         onOpenFile={() => practiceFileInput.current?.click()}
         disabled={!scopeReady || !available || saving || Boolean(unsaved)} scope={scope} materials={props.materials} sessions={state.sessions} masteryRecords={state.masteryRecords}
-        onChooseModel={() => openModelPicker(value => value + 1)} onLibrary={props.onOpenLibrary}
-        onDocuments={() => setMaterialsOpen(true)} onConnectModel={() => model?.engine === 'remote' ? props.onConnectCloud(model) : props.onManageModels()}
-        onExtractTopics={props.onExtractTopics ? async () => { for (const id of new Set(scope.map(item => item.materialId))) await props.onExtractTopics!(id, model?.id) } : undefined} onChoose={start} onChooseTopics={(title, topics) => start({ title }, topics)}>
+        onLibrary={props.onOpenLibrary} onDocuments={() => setMaterialsOpen(true)}
+        onChoose={start} onChooseTopics={(title, topics) => start({ title }, topics)}>
         {(!scopeReady || !available) && <div className="practice-row practice-muted" role="status">
           {catalog.status === 'ready' && !scopeReady && <span>{scope.length ? 'Selected documents are unavailable.' : 'No document selected.'}</span>}
           {!available && <button type="button" className="practice-link" onClick={() => openModelPicker(value => value + 1)}>Select practice model</button>}
@@ -587,6 +587,7 @@ export function PracticeScreen(props: Props) {
           save: failure.operation === 'export' ? { label: 'Retry exporting practice record', run: exportSession } : undefined,
           quiz: { label: 'Choose another practice file', run: () => practiceFileInput.current?.click() }
         }}>{(failure.code === 'TS-PRACTICE-004' || failure.code === 'TS-PRACTICE-005') ? <p>{importReason}</p> : <p>Your documents and saved practice are still available. You do not need to upload them again.</p>}</RecoveryNotice> : <p className="practice-error" role="alert">{errorMessage(error)}</p>)}
+        {mixedSession && <p className="practice-muted" role="status">This session used several libraries. Choose a topic in one library to start a new session.</p>}
         {session && !fixedQuestions && catalog.status === 'ready' && !scopeReady && <p className="practice-muted" role="status">Open the library to continue this practice. <button type="button" onClick={props.onOpenLibrary}>Open Libraries</button></p>}
         {session && !fixedQuestions && !available && <div className="practice-error" role="status"><p>This session's model is unavailable. Your questions and answers are saved.</p><button type="button" className="practice-button" onClick={props.onManageModels}>Manage models</button></div>}
         {completed && !reviewOpen && <section className="practice-complete-message" aria-labelledby="practice-complete-heading">

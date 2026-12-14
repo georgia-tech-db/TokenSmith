@@ -1,4 +1,6 @@
+import { calculateForAnswer, calculatorPrompt, calculatorPlanSchema } from './calculator'
 import { appError, classifyFailure, errorMessage as displayError } from '../../shared/app-errors'
+import { isMacAppStore, assertOllamaManagementAllowed } from '../distribution'
 import { observeModelLoading } from './model-loading'
 import { app, BrowserWindow, shell } from 'electron'
 import { spawn } from 'node:child_process'
@@ -12,7 +14,11 @@ import type {
   EngineQuestionSuggestionRequest,
   EngineQuestionSuggestionResponse
 } from '../../shared/engine'
-import type { EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
+import type { EngineAnswerReviewRequest, EngineAnswerReviewResponse, EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
+import { answerConfidenceMessages, answerConfidenceSchema, answerReviewMessages, answerReviewSchema, answerSentences, claimCheckMessages,
+  claimSplitMessages, claimSplitOutputTokens, claimSplitSchema, closestExcerpts, combinedSupportScore, confidenceOutputTokens,
+  firstTokenNoProbability, notSupportedProbabilities, parseAnswerReview, parseClaimSplit, passageWindows, reviewOutputTokens,
+  sentenceMaxProbabilities, unfamiliarShare, windowCheckMessages, withConfidence, type TokenLogprob } from './answer-review'
 import { answerReasoningSettings, reasoningMode } from '../../shared/reasoning'
 import { effectiveContextLength, localContextForTokens, usesAutomaticContext } from '../../shared/model-context'
 import { withModelContextMetadata } from './model-context-metadata'
@@ -42,6 +48,7 @@ import {
   suggestionMaxTokens,
   shouldGenerateFollowUps,
   sourceContextBudgetForRequest,
+  type CalculatorPrompt,
   prepareStudyChatMessages,
   type StudyChatMessage,
   filterSuggestedQuestions
@@ -80,6 +87,8 @@ interface OllamaShowResponse {
 }
 
 interface OllamaChatResponse {
+  done?: boolean
+  error?: string
   done_reason?: string
   prompt_eval_count?: number
   eval_count?: number
@@ -91,6 +100,7 @@ interface OllamaChatResponse {
     content?: string
     thinking?: string
   }
+  logprobs?: TokenLogprob[]
 }
 
 interface OllamaPullResponse {
@@ -393,7 +403,7 @@ export async function getOllamaStatus(baseUrl = defaultOllamaBaseUrl): Promise<O
     return {
       baseUrl: normalizedBaseUrl,
       running: true,
-      installedApp: Boolean(installedOllamaAppPath()),
+      installedApp: !isMacAppStore() && Boolean(installedOllamaAppPath()),
       models,
       recommendedChatModel: recommendedOllamaChatModel,
       recommendedEmbeddingModel: recommendedOllamaEmbeddingModel,
@@ -404,7 +414,7 @@ export async function getOllamaStatus(baseUrl = defaultOllamaBaseUrl): Promise<O
     return {
       baseUrl: normalizedBaseUrl,
       running: false,
-      installedApp: Boolean(installedOllamaAppPath()),
+      installedApp: !isMacAppStore() && Boolean(installedOllamaAppPath()),
       models: [],
       recommendedChatModel: recommendedOllamaChatModel,
       recommendedEmbeddingModel: recommendedOllamaEmbeddingModel,
@@ -487,10 +497,12 @@ function logRuntimeContextBudget(
 }
 
 export async function openOllamaDownloadPage(): Promise<void> {
+  assertOllamaManagementAllowed()
   await shell.openExternal('https://ollama.com/download')
 }
 
 export async function openOllamaApp(): Promise<OllamaOpenResult> {
+  assertOllamaManagementAllowed()
   const appPath = installedOllamaAppPath()
   if (!appPath) {
     return {
@@ -507,6 +519,7 @@ export async function openOllamaApp(): Promise<OllamaOpenResult> {
 }
 
 export async function startOllamaService(): Promise<OllamaOpenResult> {
+  assertOllamaManagementAllowed()
   const currentStatus = await getOllamaStatus()
   if (currentStatus.running) {
     return { opened: true }
@@ -563,6 +576,7 @@ export async function pullOllamaModel(
   model = recommendedOllamaChatModel,
   baseUrl = defaultOllamaBaseUrl
 ): Promise<OllamaPullResult> {
+  assertOllamaManagementAllowed()
   const normalizedBaseUrl = normalizeOllamaBaseUrl(baseUrl)
   const key = ollamaPullKey(model, normalizedBaseUrl)
   if (activeOllamaPulls.has(key)) {
@@ -737,6 +751,7 @@ export async function pullOllamaModel(
 }
 
 export async function cancelOllamaPullModel(model: string, baseUrl = defaultOllamaBaseUrl): Promise<void> {
+  assertOllamaManagementAllowed()
   const activePull = activeOllamaPullFor(model, baseUrl)
 
   if (activePull) {
@@ -769,6 +784,7 @@ export async function deleteOllamaModel(
   model: string,
   baseUrl = defaultOllamaBaseUrl
 ): Promise<OllamaDeleteResult> {
+  assertOllamaManagementAllowed()
   const normalizedModel = model.trim()
   if (!normalizedModel) {
     throw new Error('Ollama model name is required.')
@@ -856,6 +872,52 @@ interface OllamaCompletionOverrides {
   thinking?: boolean
   signal?: AbortSignal
   onComplete?: (payload: OllamaChatResponse) => void
+  topLogprobs?: number
+  onAnswerDelta?: (text: string) => void
+}
+
+async function readOllamaAnswerStream(
+  response: Response, modelName: string, signal: AbortSignal, emit: (text: string) => void
+): Promise<OllamaChatResponse> {
+  const reader = response.body?.getReader()
+  if (!reader) throw appError('TS-MODEL-006', { modelName })
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let content = ''
+
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = done ? '' : lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const payload = JSON.parse(line) as OllamaChatResponse | null
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw appError('TS-MODEL-006', { modelName })
+        }
+        if (typeof payload.error === 'string' && payload.error) {
+          const { code } = classifyFailure(payload.error, 'local-chat')
+          throw appError(code === 'TS-APP-999' ? 'TS-MODEL-006' : code, { modelName, operation: 'generation' })
+        }
+        // Only final-answer text belongs in the chat preview.
+        const text = payload.message?.content
+        if (text !== undefined && typeof text !== 'string') throw appError('TS-MODEL-006', { modelName })
+        if (text) {
+          content += text
+          emit(text)
+        }
+        if (payload.done === true) return { ...payload, message: { content } }
+      }
+      if (done) throw appError('TS-MODEL-006', { modelName })
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
 }
 
 async function requestOllamaChatCompletion(
@@ -872,12 +934,13 @@ async function requestOllamaChatCompletion(
   }
   // Keep cancellation and timeout active until the response body is consumed.
   const timeout = AbortSignal.timeout(overrides.timeoutMs ?? (overrides.thinking ? 300_000 : 180_000))
+  const signal = overrides.signal ? AbortSignal.any([overrides.signal, timeout]) : timeout
   return observeModelLoading({ baseUrl, modelName, contextLength: settings?.contextLength, role: 'generator' }, async () => {
     const response = await fetch(`${ollamaApiBaseUrl(baseUrl)}/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json'
+        Accept: overrides.onAnswerDelta ? 'application/x-ndjson' : 'application/json'
       },
       body: JSON.stringify({
         model: modelName,
@@ -888,10 +951,11 @@ async function requestOllamaChatCompletion(
           ...(overrides.temperature !== undefined ? { temperature: overrides.temperature } : {})
         },
         ...(overrides.format ? { format: overrides.format } : {}),
-        stream: false,
-        think: overrides.thinking ?? false
+        stream: Boolean(overrides.onAnswerDelta),
+        think: overrides.thinking ?? false,
+        ...(overrides.topLogprobs ? { logprobs: true, top_logprobs: overrides.topLogprobs } : {})
       }),
-      signal: overrides.signal ? AbortSignal.any([overrides.signal, timeout]) : timeout
+      signal
     })
 
     if (!response.ok) {
@@ -902,7 +966,9 @@ async function requestOllamaChatCompletion(
       throw appError(code, { modelName, operation: 'generation' })
     }
 
-    return (await response.json()) as OllamaChatResponse
+    return overrides.onAnswerDelta
+      ? await readOllamaAnswerStream(response, modelName, signal, overrides.onAnswerDelta)
+      : (await response.json()) as OllamaChatResponse
   }).catch(reason => {
     if (!overrides.signal?.aborted && timeout.aborted) throw appError('TS-MODEL-003', { modelName, operation: 'generation' })
     if (!overrides.signal?.aborted && reason instanceof TypeError) throw appError('TS-MODEL-001', { modelName })
@@ -938,7 +1004,7 @@ async function runOllamaChatCompletion(
   return text.trim()
 }
 
-async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, modelName: string, signal?: AbortSignal) {
+async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, modelName: string, signal?: AbortSignal, calculator?: CalculatorPrompt) {
   let candidate = request
   const preparationStartedAt = Date.now()
   let preparationDurationMs = 0
@@ -947,7 +1013,7 @@ async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, m
   const ceiling = effectiveContextLength(request.model, request.modelSettings)
   if (automatic && request.modelSettings) {
     const preparationStarted = performance.now()
-    const full = prepareStudyChatMessages(request)
+    const full = prepareStudyChatMessages(request, calculator)
     preparationDurationMs += performance.now() - preparationStarted
     const needed = full.budget.estimatedPromptTokens + full.budget.answerReserveTokens + full.budget.safetyMarginTokens
     candidate = { ...request, modelSettings: { ...request.modelSettings, contextLengthMode: 'manual',
@@ -956,7 +1022,7 @@ async function verifiedOllamaChat(request: EngineChatRequest, baseUrl: string, m
   for (;;) {
     signal?.throwIfAborted()
     const preparationStarted = performance.now()
-    const prepared = prepareStudyChatMessages(candidate)
+    const prepared = prepareStudyChatMessages(candidate, calculator)
     preparationDurationMs += performance.now() - preparationStarted
     // Practice questions use the bounded, estimated source budget: one completion,
     // without a token-generation probe, rewrite, or verification model call.
@@ -1057,6 +1123,115 @@ export async function resolveOllamaChatQuestion(request: EngineQuestionRewriteRe
   }
 }
 
+export async function reviewOllamaAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
+  assertOllamaModel(request.model)
+  const started = performance.now()
+  const baseUrl = request.model.ollamaBaseUrl || defaultOllamaBaseUrl
+  const runtime = await requestWithOllamaRuntimeContext(request, baseUrl, request.model.ollamaModelName)
+  const messages = answerReviewMessages(runtime)
+  const text = await runOllamaChatCompletion(baseUrl, request.model.ollamaModelName, messages, runtime.modelSettings, {
+    maxTokens: reviewOutputTokens(runtime), temperature: 0, signal,
+    format: answerReviewSchema(answerSentences(request.answer).length, request.sources.length)
+  })
+  try {
+    const parsed = parseAnswerReview(text, request.answer, request.sources)
+    const probabilities = await ollamaNotSupportedProbabilities(runtime, baseUrl, request.model.ollamaModelName, signal)
+    const combined = probabilities && combinedConfidenceModel(request.model.ollamaModelName)
+      ? await ollamaCombinedSupportScores(runtime, baseUrl, request.model.ollamaModelName, probabilities, signal) : undefined
+    // withConfidence stores 1 - p; the combined score is already a support score.
+    const review = withConfidence(parsed, combined ? combined.map((score) => 1 - score) : probabilities)
+    const totalMs = Math.round(performance.now() - started)
+    writeTokenSmithLog('answer_review', {
+      modelName: request.model.ollamaModelName, question: request.question, rawResponse: text, review, durationMs: totalMs
+    })
+    return { ...review, modelName: request.model.ollamaModelName, durationMs: totalMs }
+  } catch (error) {
+    writeTokenSmithLog('answer_review_error', {
+      modelName: request.model.ollamaModelName, rawResponse: text, error: errorMessage(error, 'Answer review failed.')
+    })
+    throw error
+  }
+}
+
+// The confidence pass. A failure here keeps the review and drops the scores, so a
+// student still sees the verdicts; the log records why.
+async function ollamaNotSupportedProbabilities(
+  request: EngineAnswerReviewRequest, baseUrl: string, modelName: string, signal?: AbortSignal
+): Promise<number[] | undefined> {
+  const count = answerSentences(request.answer).length
+  try {
+    const payload = await requestOllamaChatCompletion(baseUrl, modelName, answerConfidenceMessages(request), request.modelSettings, {
+      maxTokens: confidenceOutputTokens(count), temperature: 0, format: answerConfidenceSchema(count), topLogprobs: 5, signal
+    })
+    const probabilities = notSupportedProbabilities(payload.logprobs, count)
+    if (!probabilities) writeTokenSmithLog('answer_confidence_unreadable', { modelName, sentences: count, rawResponse: payload.message?.content })
+    return probabilities
+  } catch (error) {
+    if (signal?.aborted) throw error
+    writeTokenSmithLog('answer_confidence_error', { modelName, error: errorMessage(error, 'Confidence pass failed.') })
+    return undefined
+  }
+}
+
+// The combiner was fitted on gemma4:e4b only. Other models keep the one-call score.
+function combinedConfidenceModel(modelName: string): boolean {
+  return modelName.trim().toLowerCase().replace(/:latest$/, '') === 'gemma4:e4b'
+}
+
+async function ollamaEmbed(baseUrl: string, input: string[], signal?: AbortSignal): Promise<number[][]> {
+  const response = await fetchWithTimeout(`${ollamaApiBaseUrl(baseUrl)}/embed`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: recommendedOllamaEmbeddingModel, input }), signal
+  }, 180_000)
+  if (!response.ok) throw new Error(`Could not embed with ${recommendedOllamaEmbeddingModel} (HTTP ${response.status}).`)
+  const payload = await response.json() as { embeddings?: number[][] }
+  if (!Array.isArray(payload.embeddings) || payload.embeddings.length !== input.length) throw new Error('The embedding response was incomplete.')
+  return payload.embeddings
+}
+
+// The combined confidence (answer-review.ts): a claim-split check (2 calls), one
+// short call per sentence against its closest passage windows, and the word
+// familiarity share, combined with the one-call P(no). Any failure falls back to
+// the one-call score, and the log records why.
+async function ollamaCombinedSupportScores(
+  request: EngineAnswerReviewRequest, baseUrl: string, modelName: string, lpBatch: number[], signal?: AbortSignal
+): Promise<number[] | undefined> {
+  const sentences = answerSentences(request.answer)
+  try {
+    const split = await runOllamaChatCompletion(baseUrl, modelName, claimSplitMessages(request), request.modelSettings, {
+      maxTokens: claimSplitOutputTokens(sentences.length), temperature: 0, format: claimSplitSchema(sentences.length), signal
+    })
+    const claims = parseClaimSplit(split, sentences)
+    const checked = await requestOllamaChatCompletion(baseUrl, modelName, claimCheckMessages(request, claims), request.modelSettings, {
+      maxTokens: confidenceOutputTokens(claims.length), temperature: 0, format: answerConfidenceSchema(claims.length), topLogprobs: 5, signal
+    })
+    const claimProbabilities = notSupportedProbabilities(checked.logprobs, claims.length)
+    if (!claimProbabilities) throw new Error('The claim check could not be lined up with the claims.')
+    const atomic = sentenceMaxProbabilities(claims, claimProbabilities, sentences.length)
+
+    const windows = passageWindows(request.sources)
+    if (windows.length === 0) throw new Error('The passages have no sentences to compare against.')
+    const windowVectors = await ollamaEmbed(baseUrl, windows.map((text) => `search_document: ${text}`), signal)
+    const sentenceVectors = await ollamaEmbed(baseUrl, sentences.map((sentence) => `search_query: ${sentence.text}`), signal)
+    const excerpts = closestExcerpts(windows, windowVectors, sentenceVectors, 3)
+    const windowScores: number[] = []
+    for (const [index, sentence] of sentences.entries()) {
+      const payload = await requestOllamaChatCompletion(baseUrl, modelName, windowCheckMessages(excerpts[index], sentence.text), request.modelSettings, {
+        maxTokens: 1, temperature: 0, topLogprobs: 10, signal
+      })
+      windowScores.push(firstTokenNoProbability(payload.logprobs))
+    }
+    return sentences.map((sentence, index) => combinedSupportScore({
+      lpBatch: lpBatch[index], atomic: atomic[index], window: windowScores[index],
+      unfamiliar: unfamiliarShare(sentence.text, request.question, request.sources)
+    }))
+  } catch (error) {
+    if (signal?.aborted) throw error
+    writeTokenSmithLog('answer_combined_confidence_error', { modelName, error: errorMessage(error, 'Combined confidence failed.') })
+    return undefined
+  }
+}
+
 async function generateOllamaFollowUpSuggestions(
   request: EngineChatRequest,
   answer: string,
@@ -1122,6 +1297,7 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
     if (resolution.mode === 'clarify') {
       return { engineId: 'tokensmith', modelName: request.model.name, text: resolution.clarification, sources: [], followUpSuggestions: [] }
     }
+    runtimeRequest = { ...runtimeRequest, calculator: resolution.calculator }
     selected = resolution.reasoning
   }
   const modelSettings = answerReasoningSettings(runtimeRequest.modelSettings, selected)
@@ -1140,22 +1316,47 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
   writeTokenSmithLog('chat_reasoning_selection', {
     modelName, mode, selected, thinking: modelSettings?.thinking === true, maxLength: modelSettings?.maxLength
   })
-  const verified = await verifiedOllamaChat(runtimeRequest, baseUrl, modelName, options.signal)
+  let calculatorResults: CalculatorPrompt | undefined
+  const calculatorSpans: LatencySpan[] = []
+  if (runtimeRequest.calculator && !runtimeRequest.answerToSimplify) {
+    const timer = startLatencySpan('Calculator')
+    const plan = await verifiedOllamaChat(runtimeRequest, baseUrl, modelName, options.signal, calculatorPrompt)
+    const calculation = await calculateForAnswer(plan.messages, messages =>
+      runOllamaChatCompletion(baseUrl, modelName, messages, plan.request.modelSettings, {
+        format: calculatorPlanSchema, thinking: false, temperature: 0, signal: options.signal,
+        maxTokens: Math.min(plan.budget.answerReserveTokens, 2048)
+      }))
+    calculatorSpans.push(timer.finish())
+    if (calculation.clarification) return { engineId: 'tokensmith', modelName: request.model.name,
+      text: calculation.clarification, sources: [], followUpSuggestions: [],
+      latencyTrace: createLatencyTrace(calculatorSpans, request.requestId) }
+    calculatorResults = calculation
+    runtimeRequest = { ...runtimeRequest, retrievedSources: plan.sources }
+  }
+  const verified = await verifiedOllamaChat(runtimeRequest, baseUrl, modelName, options.signal, calculatorResults)
   runtimeRequest = verified.request
   const messages = verified.messages
   const runtimeSettings = runtimeRequest.modelSettings
   logRuntimeContextBudget('chat_runtime_context_budget', runtimeRequest)
   let generationPayload: OllamaChatResponse | undefined
+  let firstAnswerTextMs: number | undefined
   const generationStartedAt = Date.now()
+  const generationStarted = performance.now()
   const generationTimer = startLatencySpan('Answer generation')
+  const sendDelta = options.onAnswerDelta
   const text = await runOllamaChatCompletion(baseUrl, modelName, messages, runtimeSettings, {
     maxTokens: runtimeSettings?.maxLength ?? sourceContextBudgetForRequest(runtimeRequest).answerReserveTokens,
     thinking: runtimeSettings?.thinking === true,
     signal: options.signal,
+    onAnswerDelta: sendDelta ? (delta) => {
+      if (firstAnswerTextMs === undefined && delta.trim()) firstAnswerTextMs = performance.now() - generationStarted
+      sendDelta(delta)
+    } : undefined,
     onComplete: (payload) => { generationPayload = payload }
   })
   const answerCompletionSpan = generationTimer.finish({
-    details: ollamaCompletionDetails(generationPayload),
+    details: { ...ollamaCompletionDetails(generationPayload),
+      ...(firstAnswerTextMs === undefined ? {} : { first_answer_text_ms: firstAnswerTextMs }) },
     children: ollamaTimingChildren(generationPayload, generationStartedAt)
   })
   const generationSpan: LatencySpan = {
@@ -1166,7 +1367,7 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
     children: [...verified.preflightSpans, ...(answerCompletionSpan.children ?? [])]
   }
   const answerTrace = createLatencyTrace(
-    [verified.promptPreparationSpan, generationSpan],
+    [...calculatorSpans, verified.promptPreparationSpan, generationSpan],
     request.requestId
   )
   const answer = answerWithOrderedSources(text, runtimeRequest.retrievedSources ?? [])
@@ -1218,7 +1419,7 @@ export async function runOllamaStudyEngine(request: EngineChatRequest, options: 
     sources: answer.sources,
     reasoning,
     latencyTrace: createLatencyTrace(
-      [verified.promptPreparationSpan, generationSpan, suggestionSpan],
+      [...calculatorSpans, verified.promptPreparationSpan, generationSpan, suggestionSpan],
       request.requestId
     ),
     followUpSuggestions,

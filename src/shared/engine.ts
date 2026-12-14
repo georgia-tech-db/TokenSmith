@@ -29,7 +29,7 @@ export interface EngineQuestionRewriteRequest {
 }
 
 export type QuestionRewrite =
-  | { mode: ConversationContextMode; query: string; clarification: ''; reasoning: boolean }
+  | { mode: ConversationContextMode; query: string; clarification: ''; reasoning: boolean; calculator?: boolean }
   | { mode: 'clarify'; query: ''; clarification: string; reasoning: false }
 
 export interface EngineInfo {
@@ -48,6 +48,7 @@ export interface EngineChatRequest {
   answerPrompt?: string
   retrievalQuery?: string
   conversationContextMode?: ConversationContextMode
+  calculator?: boolean
   reasoning?: boolean
   referenceExchange?: ChatReferenceExchange
   answerToSimplify?: string
@@ -60,10 +61,31 @@ export interface EngineChatRequest {
   retrievedSources?: ChatSource[]
 }
 
+export interface EngineAnswerReviewRequest {
+  requestId?: string
+  question: string
+  selectedPassage?: ChatSelectedPassage
+  referenceExchange?: ChatReferenceExchange
+  answer: string
+  sources: ChatSource[]
+  model: LocalModel
+  modelSettings?: ModelRuntimeSettings
+}
+
+export interface EngineAnswerReviewResponse {
+  totalSentences: number
+  claims: import('./app-state').ReviewClaim[]
+  missingAssumptions: string[]
+  correctedExplanation?: string
+  modelName: string
+  durationMs: number
+}
+
 // Runtime callbacks stay in the main process; only answer payloads cross IPC.
 export interface EngineRunOptions {
   signal?: AbortSignal
   onAnswer?: (answer: EngineChatResponse, hasFollowUps: boolean) => void
+  onAnswerDelta?: (text: string) => void
 }
 
 export interface EngineChatResponse {

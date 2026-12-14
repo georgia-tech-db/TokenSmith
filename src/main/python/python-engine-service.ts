@@ -1,6 +1,6 @@
+import { pythonFileAccess } from './file-access'
 import { getOllamaStatus } from '../engine/ollama-service'
 import { defaultOllamaBaseUrl, installedEmbeddingModel } from '../../shared/ollama'
-import { appError } from '../../shared/app-errors'
 import { readCurrentCollection } from '../collections/collection-read'
 import { observeModelLoading } from '../engine/model-loading'
 import { withEmbeddingContextMetadata } from '../engine/model-context-metadata'
@@ -549,7 +549,8 @@ function createPythonWorker() {
     const request: PythonRequest = {
       id,
       command,
-      payload
+      payload,
+      ...pythonFileAccess(payload)
     }
 
     return new Promise<T>((resolve, reject) => {
@@ -650,7 +651,7 @@ function isolatedIndexRequest<T>(payload: PythonRequest['payload'], timeoutMs: n
       child.stderr.on('data', () => { /* Worker logs directly to its configured log file. */ })
       child.once('error', error => finish(error))
       child.once('exit', () => { if (!settled) finish(new Error('The preparation worker stopped. Resume to continue.')) })
-      child.stdin.end(JSON.stringify({ id: materialId, command: 'index_material', payload }) + '\n')
+      child.stdin.end(JSON.stringify({ id: materialId, command: 'index_material', payload, ...pythonFileAccess(payload) }) + '\n')
     })
   }
   const result = indexingQueue.then(run).finally(() => { if (indexingJobs.get(materialId) === stop) indexingJobs.delete(materialId) })
@@ -807,12 +808,7 @@ export async function starterSourcesWithPython(materials: CourseMaterial[], limi
 export async function listIndexedMaterialsWithPython(): Promise<CourseMaterial[]> {
   const results = await Promise.all(collections().loaded().map(async collection => {
     const result = await storeRequest<ListMaterialsResult>(collection, 'list_materials', {})
-    const inventory = await collections().topicInventory(collection.id)
-    const topicsReady = inventory?.complete && inventory.indexRevision === collection.indexRevision
-    return result.materials.map(material => qualifyMaterial(collections(), collection, material.status === 'ready' && material.preparation?.extractTopics !== false && !topicsReady ? {
-      ...material, status: 'needsReview', detail: 'Chapter topics need preparation',
-      error: appError('TS-PREP-006').message
-    } : material))
+    return result.materials.map(material => qualifyMaterial(collections(), collection, material))
   }))
   return results.flat()
 }

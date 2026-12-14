@@ -35,6 +35,7 @@ function fixture(overrides: Partial<ComponentProps<typeof LibraryWorkspace>> = {
 async function add(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Add documents' }))
   const form = within(await screen.findByRole('region', { name: 'Prepare document folder' }))
+  await user.click(form.getByRole('button', { name: 'Choose file' }))
   await user.click(form.getByRole('button', { name: 'Basic Chunking' }))
   await user.click(form.getByRole('button', { name: 'Add documents' }))
   return form
@@ -55,7 +56,7 @@ it('duplicate selection keeps the form open and accepts a different file on retr
   render(<LibraryWorkspace {...f.props} />); const user = userEvent.setup(); const form = await add(user)
   expect(await form.findByRole('alert')).toHaveProperty('textContent', 'Error code: TS-LIB-008 These documents are already in this library.')
   expect(f.props.onAddMaterials).not.toHaveBeenCalled(); expect(f.props.onStartMaterialIndexing).not.toHaveBeenCalled()
-  await user.click(form.getByRole('button', { name: 'Choose folder or file' }))
+  await user.click(form.getByRole('button', { name: 'Choose file' }))
   await user.click(form.getByRole('button', { name: 'Add documents' }))
   await waitFor(() => expect(f.props.onAddMaterials).toHaveBeenCalledOnce())
 })
@@ -66,8 +67,10 @@ for (const canceled of [false, true]) it(`existing-library native picker ${cance
   else f.bridge.pickDocumentFolder.mockRejectedValueOnce(Error('File permission denied.'))
   render(<LibraryWorkspace {...f.props} />); const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Add documents' }))
+  await user.click(screen.getByRole('button', { name: 'Choose file' }))
   if (!canceled) expect((await screen.findByRole('alert')).textContent).toContain('TS-FILE-003')
   expect(screen.getByRole('button', { name: 'Read' })).toBeTruthy(); expect(f.props.onAddMaterials).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
   await add(user); await waitFor(() => expect(f.props.onAddMaterials).toHaveBeenCalledOnce())
 })
 
@@ -307,7 +310,7 @@ it('opens a fresh creation form after finding a corrupt closed library and leave
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Open library' }))
   await user.click(await screen.findByRole('button', { name: 'Create from original documents' }))
-  await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+  await user.click(screen.getByRole('button', { name: 'Choose file' }))
   expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Next notes')
   expect(f.props.onDeleteLibrary).not.toHaveBeenCalled()
   expect(f.props.onCollectionsChange).not.toHaveBeenCalled()

@@ -45,6 +45,9 @@ window.tokensmith = {
   listEngines: async () => [], listMaterials: async () => [], listStudyDocuments: async () => [],
   onMaterialIndexProgress: () => () => {}, onOllamaPullProgress: () => () => {},
   cancelChatRequest: async () => true,
+  resolveChatQuestion: async ({ prompt }) => ({
+    mode: 'standalone', query: prompt, clarification: '', reasoning: false, calculator: false
+  }),
   sendChatMessage: async (request, onAnswer) => {
     attempts++
     await new Promise(resolve => setTimeout(resolve, params.has('slow') ? 6000 : 600))

@@ -38,7 +38,7 @@ def normalize_text(value):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def load_buzzdb_fixture(user_data_path):
+def load_buzzdb_fixture(user_data_path, *, search_terms=None):
     cases = load_grounding_cases()
     chunk_by_id = {}
     chunk_id_by_rowid = {}
@@ -69,6 +69,8 @@ def load_buzzdb_fixture(user_data_path):
                 "path": str(FIXTURE_PATH),
                 "documentTitle": "BuzzDB Book",
             }
+            if search_terms:
+                stored_chunk["keywords"] = search_terms.get(chunk_id)
             rowid = store.insert_chunk(conn, document_id, stored_chunk)
             chunk_by_id[chunk_id] = stored_chunk
             chunk_id_by_rowid[rowid] = chunk_id
