@@ -5,6 +5,7 @@ const storageKey = params.has('mixed') ? 'tokensmith-mixed-source-fixture' : par
 const model = {id:'progress-test',name:'Gemma 26B test',engine:'ollama',role:'both',status:'ready',ollamaModelName:'gemma4:26b',addedAt:''}
 const source = {title:'Course book',locator:'Page 1',...(params.has('preview') ? {path: params.get('preview') === 'pdf' ? '/fixture/book.pdf' : '/fixture/book.md',lineFrom:3,lineTo:3} : {}),excerpt:'Transactions are atomic: either all changes commit or none do.'}
 const mixedSources = ['notes.md', 'slides.pdf', 'exercises.md', 'appendix.pdf'].map((name,index)=>({
+  matchedBy: [['keyword','semantic'], ['semantic'], ['keyword'], undefined][index],
   path:'/fixture/'+name, title:name, documentTitle:name, materialId:'book', excerpt:`Passage ${index+1}: transactions commit all changes together.`,
   locator:name.endsWith('.pdf')?'Page 1':'Line 3', ...(name.endsWith('.pdf')?{pageStart:1,pageEnd:1}:{lineFrom:3,lineTo:3})
 }))

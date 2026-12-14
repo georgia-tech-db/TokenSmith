@@ -87,8 +87,11 @@ try {
   await chat.getByRole('button', { name: '4 Sources', exact: true }).click()
   await chat.locator('.source-tray-card').first().click()
   await pane(chat).waitFor()
-  for (const width of [1100, 866, 390]) {
-    await page.setViewportSize({ width, height: 1000 })
+  for (const [width, height] of [[1100, 1000], [960, 640], [866, 1000], [390, 1000]]) {
+    await page.setViewportSize({ width, height })
+    for (const label of ['Keyword match', 'Semantic match']) {
+      assert.ok(await pane(chat).getByText(label, { exact: true }).isVisible(), label + ' at ' + width)
+    }
     await fits(chat)
     await input.fill(`Draft at ${width}`)
     await page.screenshot({ path: `${output}/chat-${width}.png` })
