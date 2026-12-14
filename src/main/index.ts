@@ -253,11 +253,9 @@ async function pickMaterialFolder(library = false): Promise<PickMaterialFolderRe
 
   const folderPath = result.filePaths[0]
 
-  return {
-    canceled: false,
-    path: folderPath,
-    title: parse(folderPath).name
-  }
+  return library
+    ? { canceled: false, path: folderPath, title: parse(folderPath).name }
+    : { canceled: false, path: folderPath, kind: 'folder', title: parse(folderPath).base }
 }
 
 async function pickDocumentSource(): Promise<PickMaterialFolderResult> {

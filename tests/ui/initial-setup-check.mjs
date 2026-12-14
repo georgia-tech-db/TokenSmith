@@ -21,7 +21,8 @@ async function waitForSavedLibrary(page, collectionTitle, path) {
 }
 
 const root=await mkdtemp(join(tmpdir(), 'tokensmith-setup-test-'))
-const folder=`${root}/Student Documents`
+const folderName='Student Documents.v2'
+const folder=join(root,folderName)
 await mkdir(folder);await writeFile(`${folder}/sample.txt`,'A simple student document for testing folder selection.')
 const app=await electron.launch({executablePath:require('electron'),args:[process.cwd(),`--user-data-dir=${root}/profile`]})
 try {
@@ -60,7 +61,7 @@ try {
  await page.getByRole('button',{name:'Add documents',exact:true}).click()
  await preparation.getByRole('button',{name:'Choose folder',exact:true}).click()
  await page.waitForFunction(()=>document.querySelector('.folder-preparation-name input')?.value)
- assert.equal(await preparation.getByLabel('Name',{exact:true}).inputValue(),'Student Documents')
+ assert.equal(await preparation.getByLabel('Name',{exact:true}).inputValue(),folderName)
  await preparation.getByLabel('Name',{exact:true}).fill('Student Biology')
  await preparation.getByRole('button',{name:'Basic Chunking',exact:true}).click()
  await preparation.getByRole('button',{name:'Create library',exact:true}).click()
@@ -121,16 +122,16 @@ try {
  await preparation.getByRole('button',{name:'Choose folder',exact:true}).click()
  await preparation.getByRole('button',{name:'Basic Chunking',exact:true}).click()
  await preparation.getByRole('button',{name:'Create library',exact:true}).click()
- await page.getByRole('heading',{name:'Student Documents',exact:true}).waitFor()
- const newState=await waitForSavedLibrary(page,'Student Documents',folder)
- assert.equal(newState.materials.find(m=>m.collectionTitle==='Student Documents').preparation.mode,'basic')
+ await page.getByRole('heading',{name:folderName,exact:true}).waitFor()
+ const newState=await waitForSavedLibrary(page,folderName,folder)
+ assert.equal(newState.materials.find(m=>m.collectionTitle===folderName).preparation.mode,'basic')
  await page.getByRole('button',{name:'All libraries',exact:true}).click()
  await page.getByRole('button',{name:'Create New Library',exact:true}).click()
  await preparation.getByRole('button',{name:'Choose folder',exact:true}).click()
  await page.waitForFunction(()=>document.querySelector('.folder-preparation-name input')?.value)
- assert.equal(await preparation.getByLabel('Name',{exact:true}).inputValue(),'Student Documents (2)')
+ assert.equal(await preparation.getByLabel('Name',{exact:true}).inputValue(),`${folderName} (2)`)
  await preparation.getByRole('button',{name:'Basic Chunking',exact:true}).click()
- await preparation.getByLabel('Name',{exact:true}).fill('  STUDENT   DOCUMENTS  ')
+ await preparation.getByLabel('Name',{exact:true}).fill('  STUDENT   DOCUMENTS.V2  ')
  await preparation.getByRole('alert').filter({hasText:'already exists'}).waitFor()
  assert.equal(await preparation.getByRole('button',{name:'Create library',exact:true}).isDisabled(),true)
  await preparation.getByRole('button',{name:'Cancel',exact:true}).click()
