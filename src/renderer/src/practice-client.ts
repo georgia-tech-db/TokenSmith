@@ -1,9 +1,9 @@
-import { readAppFailure } from '../../shared/app-errors'
+import { appError, readAppFailure } from '../../shared/app-errors'
 import type { ChatSource, CourseMaterial, LocalModel, TokenSmithSettings } from '@shared/app-state'
 import type { TokenSmithBridge } from '@shared/bridge'
 import type { PracticeQuestion, PracticeSession, PracticeTopic, PracticeMasteryRecord } from '@shared/practice'
 import { practiceSourceKey, practiceQuestionText } from '../../shared/practice'
-import { parsePracticeQuestion, quizQuestionPrompt } from '../../shared/quiz'
+import { parsePracticeQuestion, quizQuestionPrompt, repeatsPracticeQuestion } from '../../shared/quiz'
 import { sourcesInScope } from '../../shared/study-scope'
 import { practiceConceptKey } from '../../shared/practice-study'
 import { loadSavedTopics } from '../../shared/saved-topics'
@@ -91,6 +91,7 @@ export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel
       const plan = practiceQuestionPlan(focused, cursor)
       if (!plan.source) return null
       const sources = practiceEvidence(focused, plan.source)
+      const retry = session.questionTargetAnswer !== undefined
       const targetAnswer = session.questionTargetAnswer ?? random() < 0.5
       onSelection?.(plan.nextCursor, sources, targetAnswer, selected)
       signal.throwIfAborted()
@@ -106,11 +107,11 @@ export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel
       const reply = await send(session, requestId, quizQuestionPrompt({ questionNumber: session.questions.length + 1,
         previousQuestions: previous.slice(-12).map(practiceQuestionText), previousQuestionsFromPassage: passageQuestions,
         previousTestedIdeas: [...new Set(previous.flatMap(q => [q.rubric?.objective, ...(q.rubric?.criteria.map(c => c.description) ?? [])]).filter((idea): idea is string => Boolean(idea)))].slice(-40),
-        topic: selected, targetAnswer, focusSourceKey: sourceKey }), sources)
+        topic: selected, targetAnswer, focusSourceKey: sourceKey, retry }), sources)
       signal.throwIfAborted()
-      // Single generation call: parsing is structural only. Do not reject or repair
-      // claims based on wording, citations, novelty, topic judgment or target parity.
       const prepared = parsePracticeQuestion(reply.text, reply.sources)
+      // Prior sessions guide the prompt, but starting over permits deliberate review.
+      if (repeatsPracticeQuestion(prepared.text, session.questions)) throw appError('TS-PRACTICE-006')
       return { id: crypto.randomUUID(), ...prepared, focusSourceKey: sourceKey, requestedAnswer: targetAnswer,
         ...(concept && conceptKey ? { concept, masteryCheck: { version: 1 as const, conceptKey, verification: 'none' as const } } : {}),
         draft: '', attempts: [] }

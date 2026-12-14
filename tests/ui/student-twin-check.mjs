@@ -25,8 +25,8 @@ function scaleItem(length, rate, claim) {
     explanation: `${scaleFeedback} ${length} times ${rate} equals ${distance} km.` }
 }
 const scaleItems = [scaleItem(3, 4, 7), scaleItem(4, 5, 20), scaleItem(2, 7, 9), scaleItem(5, 3, 15)]
-// Same claim and quote, with a distinct chunk ID as can happen in a real book.
-scaleItems.push(scaleItems[1], scaleItem(6, 4, 10))
+// A differently worded question using the same evidence still earns no extra mastery credit.
+scaleItems.push({ ...scaleItems[1], question: 'On a map at 5 km per cm, a road measuring 4 cm has a real length of 20 km.' }, scaleItem(6, 4, 10))
 const bank = {
   [perimeter]: [{ question: 'A 3 cm by 5 cm rectangle has a perimeter of 16 cm.', key: true,
     quote: 'A rectangle with sides 3 cm and 5 cm has a perimeter of 16 cm.', explanation: 'Add all four sides.' }],

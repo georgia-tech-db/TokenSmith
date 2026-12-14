@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { requireTranspiledTs } from './ts-module-loader.mjs'
 
-const { quizQuestionPrompt, practiceSystemPrompt,
+const { repeatsPracticeQuestion, quizQuestionPrompt, practiceSystemPrompt,
   parsePracticeQuestion, gradeTrueFalse, practiceResponseSchema } = requireTranspiledTs('src/shared/quiz.ts')
 const source = { materialId: 'c', documentId: 1, chunkId: '1', excerpt: 'A missing index gives no direct key lookup. Heap records are not ordered by key.' }
 const packageData = { question: 'An unindexed heap lookup may require a scan.', correctAnswer: true, objective: 'Connect organization to lookup cost.',
@@ -141,4 +141,25 @@ test('True/False parsing does not reject wording, citations, uncertainty or unsu
   assert.deepEqual(withoutSources.sources, [])
   assert.throws(() => gradeTrueFalse(withoutSources, 'False'), /no usable/)
   assert.equal(JSON.parse(quizQuestionPrompt({ questionNumber: 1, targetAnswer: false })).targetAnswer, false)
+})
+
+test('Practice catches Gemma restating a range scan with just a phrase changed', () => {
+  const text = 'When performing a range scan for keys between $X$ and $Y$, if all data entries are stored in linked leaves, the process involves descending only once to find the starting leaf and subsequently following the inter-leaf pointers.'
+  const prior = [{ text }]
+  assert.equal(repeatsPracticeQuestion(text.replace('are stored', 'reside'), prior), true)
+  assert.equal(repeatsPracticeQuestion('  True/False:  A leaf   can split!', [{ text: 'A leaf can split.' }]), true)
+  assert.equal(repeatsPracticeQuestion('A leaf can merge.', [{ text: 'A leaf can split.' }]), false)
+  assert.equal(repeatsPracticeQuestion('A split propagates only when a parent has no free slot.', prior), false)
+  for (const [first, second] of [['X < Y', 'X > Y'], ['X + 1', 'X + 2'], ['B+ tree', 'B tree'], ['O(n)', 'O(n²)']]) {
+    const make = value => text.replace('between $X$ and $Y$', 'satisfying ' + value)
+    assert.equal(repeatsPracticeQuestion(make(first), [{ text: make(second) }]), false)
+  }
+})
+
+test('Practice catches a repeated conclusion under a different introduction while preserving numeric cases', () => {
+  const conclusion = 'greater than Y is found on a leaf page, the scan must continue visiting all remaining entries on that page.'
+  const old = 'If an inclusive scan is performed up to an upper bound Y, and the first key encountered that is '
+  const next = 'When performing a range scan between X and Y in a B+ tree, if the first key '
+  assert.equal(repeatsPracticeQuestion(next + conclusion, [{ text: old + conclusion }]), true)
+  assert.equal(repeatsPracticeQuestion('At Y = 70, if a key ' + conclusion, [{ text: 'Given Y = 60, if a key ' + conclusion }]), false)
 })

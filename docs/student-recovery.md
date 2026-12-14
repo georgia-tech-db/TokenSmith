@@ -22,6 +22,7 @@ Look for the error code in the error message on the screen where the problem occ
 | TS-PRACTICE-001 through 003 | Missing passages, missing topics, or a topic that changed | Choose different documents or current topics. For a library without topics, extract them or enter your own topic. |
 | TS-PRACTICE-004 | Practice file could not be read or exceeds 2 MB | Choose a readable local copy within the size limit. |
 | TS-PRACTICE-005 | Invalid JSON, unsupported practice format, or invalid questions | Read the validation detail and choose another practice file. For a student response record, open the original questions file. |
+| TS-PRACTICE-006 | The model repeated a question from this session | Select **Retry question** or choose another topic. Your previous answer is saved. |
 | TS-APP-001 and 002 | The document worker stopped or a required component is missing | Retry to start the worker again, or open TokenSmith downloads to reinstall the app. |
 | TS-APP-003 and 004 | Out of disk space or a save failed | Keep the window open, free space if needed, then retry the save. |
 | TS-APP-999 | Unrecognized failure | Retry when the screen offers it. **Copy error details** copies the app version, error code, and recognized operation when available. You decide whether to share them. |

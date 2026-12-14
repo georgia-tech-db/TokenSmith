@@ -204,15 +204,6 @@ try {
   await button(practice, 'Retry question').click()
   await page.waitForFunction(() => window.practiceTest.state().practice.sessions[0].questions.length === 2)
   await idle()
-  await open('&duplicate-question')
-  await answerThenReview(page, 'True')
-  await button(practice, 'Next question').click()
-  await idle()
-  assert.equal((await session()).questions.length, 2)
-  await answerThenReview(page, 'True')
-  await button(practice, 'View results').waitFor()
-  assert.equal(await button(practice, 'Next question').count(), 0, 'Repeated statements still respect the session limit')
-  assert.equal((await calls()).filter(c => c.kind === 'true_false_question').length, 2)
 
   // Stopped requests cannot publish late questions; failure requires an explicit retry.
   await page.goto(`${base}?run=${crypto.randomUUID()}&practice&slow-sources`)

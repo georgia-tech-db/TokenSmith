@@ -108,6 +108,27 @@ try {
   await questions(2); await idlePractice(page)
   assert.equal(await calls('true_false_question'), 4)
 
+  // A duplicate in the background and another in view leave one saved answer.
+  await open('&duplicate-question')
+  await generated(2)
+  await button('True').click(); await idlePractice(page)
+  await button('Next question').click()
+  await practice.getByRole('alert').filter({ hasText: 'repeated an earlier question' }).waitFor()
+  assert.equal(await calls('true_false_question'), 3)
+  const afterRepeat = await session()
+  assert.equal(afterRepeat.questions.length, 1)
+  assert.equal(afterRepeat.questions[0].attempts.length, 1)
+  assert.equal(afterRepeat.currentIndex, 0)
+  await button('Retry question').click()
+  await questions(2); await idlePractice(page)
+  assert.equal(await calls('true_false_question'), 4)
+  const recovered = await session()
+  assert.notEqual(recovered.questions[0].text, recovered.questions[1].text)
+  assert.equal(recovered.questions[1].requestedAnswer, afterRepeat.questionTargetAnswer)
+  await button('True').click(); await idlePractice(page)
+  await button('View results').waitFor()
+  assert.equal(await button('Next question').count(), 0)
+
   // Reloading while a question is on screen loses the one ahead. Next prepares in view.
   await open('&many-sources')
   await generated(2)

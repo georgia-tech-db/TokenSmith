@@ -55,7 +55,25 @@ test('topic retrieval is scoped once, reused on Next, and never falls back to ra
   await client.prepareTopic(prepared, signal)
   assert.equal(calls.filter(call => call[0] === 'search').length, 1)
   assert.equal(JSON.parse(calls[1][1].prompt).topic, 'B+ trees')
-  assert.equal((await client.question({ ...prepared, questions: [generated] }, 'duplicate', signal)).text, generated.text)
+  await assert.rejects(client.question({ ...prepared, questions: [generated] }, 'duplicate', signal), /TS-PRACTICE-006/)
+  assert.deepEqual(calls.map(([kind]) => kind), ['search', 'model', 'model'])
+})
+
+test('a repeat outside the prompt window is blocked in-session, but can be reviewed in a new session', async () => {
+  const pool = Array.from({ length: 8 }, (_, i) => ({ ...source, sourceUnitId: 'p' + i }))
+  const old = { ...session, id: 'old', createdAt: '2026-01-01', topic: { ...session.topic, sources: pool },
+    questions: [{ ...question, text: trueFalseData.question }, ...Array.from({ length: 13 }, (_, i) =>
+      ({ ...question, id: 'q' + i, text: 'Other statement ' + i }))] }
+  const requests = []
+  const client = createPracticeClient({ sendChatMessage: async request => {
+    requests.push(request)
+    return { text: JSON.stringify(trueFalseData), sources: request.retrievedSources }
+  } }, model, settings, undefined, [old])
+  const signal = new AbortController().signal
+  await assert.rejects(client.question(old, 'duplicate', signal), /TS-PRACTICE-006/)
+  assert.equal(requests.length, 1)
+  assert.equal(old.questions.length, 14)
+  assert.equal((await client.question(session, 'restart', signal)).text, trueFalseData.question)
 })
 
 test('unsupported and cancelled topic retrieval cannot generate a whole-document question', async () => {
@@ -259,13 +277,13 @@ test('practice messages use saved attempts directly with stable selectable IDs',
   assert.equal(new Set(practiceMessages(value).map(message => message.id)).size, 3)
 })
 
-test('quality gates are absent: repeated wording, invented quotes and requested-key mismatches remain observable', async () => {
+test('a distinct question preserves returned quotes and key even on a requested-key mismatch', async () => {
   const output = { ...trueFalseData, question: 'What happens?', correctAnswer: false, questionIssue: 'Uncertain.',
     criteria: [{ ...trueFalseData.criteria[0], evidence: [{ sourceKey: 'invented', quote: 'Not in the passage.' }] }] }
   const { calls, client } = harness({ sendChatMessage: async request => {
     calls.push(['model', request]); return { text: JSON.stringify(output), sources: [source] }
   } })
-  const result = await client.question({ ...session, questions: [{ ...question, text: output.question }] }, 'r', new AbortController().signal)
+  const result = await client.question({ ...session, questions: [question] }, 'r', new AbortController().signal)
   assert.equal(calls.length, 1)
   assert.equal(result.requestedAnswer, true)
   assert.equal(result.correctAnswer, false, 'Do not silently change the returned key to the requested key')
@@ -351,7 +369,7 @@ test('one passage yields two questions, ten yield twenty, and completion makes n
     let saved = { ...session, topic: { ...session.topic, sources: pool }, questions: [] }
     const requests = []
     const client = createPracticeClient({ sendChatMessage: async request => {
-      requests.push(request); return { text: JSON.stringify(trueFalseData), sources: request.retrievedSources }
+      requests.push(request); return { text: JSON.stringify({ ...trueFalseData, question: `Split scenario ${requests.length} requires a parent update.` }), sources: request.retrievedSources }
     } }, model, settings)
     assert.equal(practiceQuestionPlan(saved).totalQuestions, count * 2)
     for (let i = 0; i < count * 2; i++) {
@@ -386,7 +404,7 @@ test('uncited supporting evidence does not consume another passage’s allowance
   const second = { ...source, chunkId: 'second', sourceUnitId: 'second' }
   const requests = []
   const client = createPracticeClient({ sendChatMessage: async request => {
-    requests.push(request); return { text: JSON.stringify(trueFalseData), sources: request.retrievedSources }
+    requests.push(request); return { text: JSON.stringify({ ...trueFalseData, question: `Split scenario ${requests.length} requires a parent update.` }), sources: request.retrievedSources }
   } }, model, settings)
   let current = { ...session, topic: { ...session.topic, sources: [source, second] } }
   const first = await client.question(current, 'first', new AbortController().signal,
@@ -435,7 +453,7 @@ test('rotation skips passages with two saved questions and failed attempts do no
   const requests = []
   const client = createPracticeClient({ sendChatMessage: async request => {
     requests.push(request)
-    return { text: requests.length === 1 ? 'broken JSON' : JSON.stringify(trueFalseData), sources: request.retrievedSources }
+    return { text: requests.length === 1 ? 'broken JSON' : JSON.stringify({ ...trueFalseData, question: `Split scenario ${requests.length} requires a parent update.` }), sources: request.retrievedSources }
   } }, model, settings)
   const remember = (cursor, _sources, target) => { saved = { ...saved, questionSourceCursor: cursor, questionTargetAnswer: target } }
   await assert.rejects(client.question(saved, 'failed', new AbortController().signal, remember), /Could not read/)

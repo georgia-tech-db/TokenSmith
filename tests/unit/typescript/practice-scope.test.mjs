@@ -20,7 +20,7 @@ function harness(history = []) {
     sendChatMessage: async request => {
       requests.push(request)
       const source = request.retrievedSources[0]
-      return { sources: request.retrievedSources, text: JSON.stringify({ objective: source.excerpt, question: source.excerpt,
+      return { sources: request.retrievedSources, text: JSON.stringify({ objective: source.excerpt, question: `Scenario ${JSON.parse(request.prompt).questionNumber}. ${source.excerpt}`,
         assumptions: [], criteria: [{ id: 'c1', description: source.excerpt, evidence: [{ sourceKey: practiceSourceKey(source), quote: source.excerpt }] }],
         explanation: source.excerpt, correctAnswer: JSON.parse(request.prompt).targetAnswer }) }
     } }

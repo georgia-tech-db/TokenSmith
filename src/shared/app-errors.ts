@@ -40,6 +40,7 @@ export const errorCatalog = {
   'TS-PRACTICE-003': { title: 'This saved topic is unavailable in the current library.', actions: ['topics', 'documents'] },
   'TS-PRACTICE-004': { title: 'This practice file could not be imported.', actions: ['quiz'] },
   'TS-PRACTICE-005': { title: 'This file has an invalid Practice format.', actions: ['quiz'] },
+  'TS-PRACTICE-006': { title: 'The model repeated an earlier question. Try again or choose another topic.', actions: ['retry', 'topics'] },
   'TS-APP-001': { title: 'The document worker stopped. Retry to restart it.', actions: ['retry'] },
   'TS-APP-002': { title: 'Your installation is missing a required component. Install the current TokenSmith release.', actions: ['update'] },
   'TS-APP-003': { title: 'There is not enough disk space to save your changes.', actions: ['save'] },
