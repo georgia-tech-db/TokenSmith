@@ -58,7 +58,6 @@ interface Props extends StudyPanels {
   onSelectModel: (id: string) => void
   onConnectCloud: (model?: LocalModel) => void
   onManageModels: () => void
-  onExtractTopics?: (id: string, modelId?: string) => Promise<void>
   onOpenLibrary: () => void
   readSource: (source: ChatSource) => Promise<AnswerSourceDocument>
   SourceReader: ComponentType<SourceReaderProps>
@@ -506,9 +505,8 @@ export function PracticeScreen(props: Props) {
       </> : <div className="practice-scroll"><PracticeTopicPicker isActive={isActive && !state.draftTopic} ready={scopeReady} busy={busy}
         onOpenFile={() => practiceFileInput.current?.click()}
         disabled={!scopeReady || !available || saving || Boolean(unsaved)} scope={scope} materials={props.materials} sessions={state.sessions} masteryRecords={state.masteryRecords}
-        onChooseModel={() => openModelPicker(value => value + 1)} onLibrary={props.onOpenLibrary}
-        onDocuments={() => setMaterialsOpen(true)} onConnectModel={() => model?.engine === 'remote' ? props.onConnectCloud(model) : props.onManageModels()}
-        onExtractTopics={props.onExtractTopics ? async () => { for (const id of new Set(scope.map(item => item.materialId))) await props.onExtractTopics!(id, model?.id) } : undefined} onChoose={start} onChooseTopics={(title, topics) => start({ title }, topics)}>
+        onLibrary={props.onOpenLibrary} onDocuments={() => setMaterialsOpen(true)}
+        onChoose={start} onChooseTopics={(title, topics) => start({ title }, topics)}>
         {(!scopeReady || !available) && <div className="practice-row practice-muted" role="status">
           {catalog.status === 'ready' && !scopeReady && <span>{scope.length ? 'Selected documents are unavailable.' : 'No document selected.'}</span>}
           {!available && <button type="button" className="practice-link" onClick={() => openModelPicker(value => value + 1)}>Select practice model</button>}

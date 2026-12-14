@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Upload } from 'lucide-react'
 import './study-buttons.css'
-import { classifyFailure } from '@shared/app-errors'
+import { classifyFailure, type AppFailure } from '@shared/app-errors'
 import { RecoveryNotice } from './RecoveryNotice'
 import type { CourseMaterial } from '@shared/app-state'
 import type { PracticeMasteryRecord, PracticeSession, PracticeTopic } from '@shared/practice'
@@ -13,29 +13,26 @@ import { loadSavedTopics } from '../../shared/saved-topics'
 import { practiceTopicKey } from '@shared/practice-question-plan'
 import type { InventoryTopic } from '../../shared/topic-inventory'
 
-export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onExtractTopics, onChooseModel, onConnectModel, onLibrary, onDocuments }: {
+export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActive, ready, disabled, scope, materials, sessions, masteryRecords, onChoose, onChooseTopics, onLibrary, onDocuments }: {
   isActive: boolean; ready: boolean; disabled: boolean; scope: StudyDocumentRef[]; materials: CourseMaterial[]
   children?: ReactNode; busy?: boolean; onOpenFile?: () => void
   sessions: PracticeSession[]
   masteryRecords?: PracticeMasteryRecord[]
-  onChooseModel?: () => void; onConnectModel?: () => void; onLibrary?: () => void; onDocuments?: () => void
-  onExtractTopics?: () => Promise<void>
+  onLibrary?: () => void; onDocuments?: () => void
   onChoose: (topic: PracticeTopic) => void
   onChooseTopics: (title: string, topics: PracticeTopic[]) => void
 }) {
   const [topicText, setTopicText] = useState('')
   const canStart = !disabled && !busy && Boolean(topicText.trim())
-  const [extracting, setExtracting] = useState(false)
-  const [extractionFailed, setExtractionFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loading, setLoading] = useState(false)
   const [chapterId, setChapterId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'new' | 'mistakes'>('all')
   const [expandedTopic, setExpandedTopic] = useState<string | null>(null)
   const [topics, setTopics] = useState<InventoryTopic[]>([])
-  const [error, setError] = useState('')
+  const [failure, setFailure] = useState<AppFailure>()
   const heading = useRef<HTMLHeadingElement>(null)
   const focusHeading = useRef(false)
   const scopeKey = studyScopeKey(scope)
@@ -83,22 +80,21 @@ export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActi
   }, [chapterId])
   useEffect(() => {
     setTopics([]); setSelectedKeys([]); setChapterId(null); setSearch(''); setFilter('all'); setExpandedTopic(null)
+    setFailure(undefined)
+    setLoading(false)
     if (!ready || !isActive || !window.tokensmith) return
     let active = true
-    setError(''); setExtractionFailed(false); setStatus('loading')
+    setLoading(true)
     void loadSavedTopics(window.tokensmith, scope, materials).then(topics => {
-      if (active) { setTopics(topics); setStatus('ready') }
-    }).catch(reason => { if (active) { setError((reason as Error).message); setStatus('error') } })
+      if (active) setTopics(topics)
+    }).catch(reason => {
+      if (!active) return
+      const problem = classifyFailure(reason, 'practice')
+      // A missing or outdated inventory is normal for manual practice.
+      if (problem.code !== 'TS-PRACTICE-002') setFailure(problem)
+    }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [isActive, ready, key, reload])
-  async function extract() {
-    if (!onExtractTopics) return
-    setExtracting(true)
-    try { await onExtractTopics(); setReload(value => value + 1) }
-    catch (reason) { setExtractionFailed(true); setError(reason instanceof Error ? reason.message : 'Could not extract topics.'); setStatus('error') }
-    finally { setExtracting(false) }
-  }
-  const topicFailure = error ? classifyFailure(error, 'practice') : { code: 'TS-PRACTICE-002' as const }
   return <div className="practice-topic-picker">
     {chapter && <button className="practice-link practice-chapter-back" type="button" onClick={() => navigate(null)}><ArrowLeft size={16} aria-hidden="true" />All chapters</button>}
     <div className="practice-row practice-between"><h1 ref={heading} tabIndex={-1}>{chapter?.title ?? 'What would you like to practice?'}</h1>
@@ -117,7 +113,7 @@ export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActi
         {selectedChapter ? 'Practice chapter' : `Practice ${selectedTopics.length === 1 ? 'topic' : `${selectedTopics.length} topics`}`}
       </button>
     </div>}
-    {ready && status === 'loading' && <p className="practice-muted" role="status">Loading saved topics…</p>}
+    {ready && loading && <p className="practice-muted" role="status">Loading saved topics…</p>}
     {topics.length > 0 && <div className="practice-topic-inventory">
       <div className="practice-topic-toolbar"><div className="practice-topic-filters" role="group" aria-label="Filter topics by practice progress">
         {([['all', 'All topics'], ['new', 'Not practiced'], ['mistakes', 'Recent mistakes']] as const).map(([value, label]) =>
@@ -167,18 +163,11 @@ export function PracticeTopicPicker({ children, onOpenFile, busy = false, isActi
         </div>
       </>}
     </div>}
-    {ready && (status === 'error' || (status === 'ready' && topics.length === 0)) && <div className="practice-topic-extraction">
-      <RecoveryNotice role={topicFailure.code === 'TS-PRACTICE-002' ? 'status' : 'alert'} failure={topicFailure} disabled={extracting} actions={{
-        retry: extractionFailed && onExtractTopics ? { label: 'Retry topic extraction', run: extract } : { label: 'Reload topics', run: () => setReload(value => value + 1) },
-        extract: onExtractTopics && !disabled ? { label: 'Extract topics', run: extract } : undefined,
-        'choose-model': onChooseModel && { label: 'Choose preparation model', run: onChooseModel },
-        connect: onConnectModel && { label: 'Check model connection', run: onConnectModel },
-        library: onLibrary && { label: 'Open Libraries', run: onLibrary },
-        documents: onDocuments && { label: 'Change documents', run: onDocuments },
-        topic: { label: 'Enter your own topic', run: () => document.getElementById('practice-topic')?.focus() }
-      }} />
-      {extracting && <p role="status">Extracting topics…</p>}
-    </div>}
+    {ready && failure && <RecoveryNotice failure={failure} actions={{
+      retry: { label: 'Reload topics', run: () => setReload(value => value + 1) },
+      library: onLibrary && { label: 'Open Libraries', run: onLibrary },
+      documents: onDocuments && { label: 'Change documents', run: onDocuments }
+    }} />}
     <form onSubmit={event => {
       event.preventDefault()
       if (canStart) onChoose({ title: topicText.trim() })

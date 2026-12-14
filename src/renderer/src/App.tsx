@@ -2369,7 +2369,6 @@ export function App() {
         )}
         {hasLoadedState && activeScreen === 'practice' && <PracticeScreen isActive
           {...studyPanels} onViewLog={openLog}
-          onExtractTopics={extractLibraryTopics}
           state={practiceState} onChange={updatePractice} onCommit={commitPractice} onSaveRecoveryChange={setPracticeHasSaveRecovery} onChat={chatAboutPractice}
           materials={appState.materials} embeddingModels={embeddingModels}
           catalog={studyCatalog} scope={appState.studyScope ?? []} onScopeChange={setStudyScope} models={appState.models} selectedModel={answerModel(appState.models, practiceModelId)} settings={appState.settings}

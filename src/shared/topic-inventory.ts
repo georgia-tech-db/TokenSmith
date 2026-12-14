@@ -24,6 +24,11 @@ export interface TopicInventory {
   completed: number
   total: number
 }
+
+export function hasCurrentTopicInventory(inventory: TopicInventory | null | undefined, indexRevision?: string): inventory is TopicInventory & { complete: true } {
+  return Boolean(indexRevision && inventory?.version === topicInventoryVersion && inventory.complete && inventory.indexRevision === indexRevision)
+}
+
 // Content/checkpoint identity, not a security hash.
 export function topicHash(value: string): string {
   let a = 2166136261, b = 5381

@@ -173,15 +173,15 @@ try{
   await page.close()
  }
  const topicPage=await browser.newPage()
- await topicPage.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/ui/topic-extraction.html`)
- const extractButton=topicPage.getByRole('button',{name:'Extract topics',exact:true})
- await extractButton.waitFor()
- assert.equal(await topicPage.getByRole('button',{name:'Open preparation',exact:true}).count(),0)
- assert.equal(await extractButton.evaluate(el=>getComputedStyle(el).borderTopWidth),'1px')
- await extractButton.click()
+ const topicUrl = `http://127.0.0.1:${server.httpServer.address().port}/tests/ui/topic-extraction.html`
+ await topicPage.goto(topicUrl)
+ await topicPage.getByLabel('Your topic').fill('Buffer pools')
+ await topicPage.getByRole('button', {name:'Start practice'}).click()
+ assert.equal(await topicPage.evaluate(() => window.chosenTopic), 'Buffer pools')
+ assert.equal(await topicPage.locator('.practice-topic-inventory, .recovery-notice').count(), 0)
+ assert.equal(await topicPage.getByRole('button',{name:'Extract topics',exact:true}).count(), 0)
+ await topicPage.goto(topicUrl + '?saved')
  await topicPage.getByRole('button',{name:/Chapter 1/}).waitFor()
- assert.equal(await topicPage.evaluate(()=>window.extractionCalls),1)
- assert.equal(await topicPage.getByRole('button',{name:'Extract topics',exact:true}).count(),0)
  await topicPage.close()
  console.log('PASS: Preparation Mode, styled controls, Pause/Resume callbacks, desktop and mobile.')
 }finally{await browser.close();await server.close()}

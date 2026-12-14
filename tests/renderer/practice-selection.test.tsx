@@ -268,6 +268,43 @@ it('retries a course pack answer in Practice and keeps the selected library for 
   expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
 })
 
+for (const condition of ['missing', 'incomplete', 'stale', 'empty', 'other document']) {
+  it(`offers manual practice alone for a ${condition} topic inventory`, async () => {
+    const f = fixture([valid])
+    f.state().materials[0].collectionRevision = 'r1'
+    const load = vi.fn(async () => condition === 'missing' ? null : {
+      version: 3, indexRevision: condition === 'stale' ? 'r0' : 'r1', complete: condition !== 'incomplete',
+      topics: condition === 'empty' ? [] : [{ id: 'a', title: 'Trees', area: 'Indexing', aliases: [], objectives: [],
+        sources: [{ ...valid, documentId: condition === 'other document' ? 2 : 1 }] }]
+    })
+    Object.assign(f.bridge, { loadTopicInventory: load })
+    render(<App />)
+    await act(async () => f.resolve([available]))
+    await waitFor(() => expect(load).toHaveBeenCalledWith('course'))
+    await waitFor(() => expect(screen.queryByText('Loading saved topics…')).toBeNull())
+    expect(screen.queryByText(/No chapter topics|Extract topics|Enter your own topic|Indexing/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByLabelText('Find a chapter')).toBeNull()
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Your topic'), 'Cache misses')
+    expect((screen.getByRole('button', { name: 'Start practice' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(f.bridge.sendChatMessage).not.toHaveBeenCalled()
+  })
+}
+
+it('keeps retry available for an actual failure reading saved topics', async () => {
+  const f = fixture([valid])
+  const load = vi.fn().mockRejectedValueOnce(Error('Storage unavailable')).mockResolvedValue(null)
+  Object.assign(f.bridge, { loadTopicInventory: load })
+  render(<App />)
+  await act(async () => f.resolve([available]))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Reload topics' }))
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByLabelText('Your topic')).toBeTruthy()
+})
+
 it('uses the selected documents when a student types a topic even when its title matches an example file', async () => {
   const f = fixture([valid])
   render(<App />)
