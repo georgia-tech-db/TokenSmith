@@ -24,6 +24,12 @@ async function savedState(page, check) {
   throw Error('Timed out waiting for saved state: ' + await page.locator('body').innerText())
 }
 
+// The final progress event can mark a library ready before the worker returns
+// its saved metadata. Compare the same published index on both sides of reload.
+function hasSavedIndex({ materials }) {
+  return materials.length === 1 && materials[0].status === 'ready' && Boolean(materials[0].indexedAt)
+}
+
 async function journey(chat, search, extension) {
   const path = join(root, 'Range scans.' + extension)
   const app = await electron.launch({ executablePath, args: [process.cwd(), '--user-data-dir=' + join(root, [chat, search, extension].join('-'))] })
@@ -82,14 +88,14 @@ async function journey(chat, search, extension) {
       assert.match(failed.materials[0].error, /TS-CLOUD-003/)
       await page.getByRole('button', { name: 'Details', exact: true }).click()
       await page.getByRole('button', { name: 'Resume preparation', exact: true }).first().click()
-      const recovered = await savedState(page, s => s.materials.length === 1 && s.materials[0].status === 'ready')
+      const recovered = await savedState(page, hasSavedIndex)
       // The worker assigns a permanent material ID when it first publishes the index.
       assert.equal(recovered.materials[0].collectionId, failed.materials[0].collectionId)
       assert.equal(recovered.materials[0].path, path)
       const catalog = await page.evaluate(() => window.tokensmith.studyDocuments())
       assert.deepEqual(catalog.map(d => d.path), [path])
     }
-    const prepared = await savedState(page, s => s.materials.length === 1 && s.materials[0].status === 'ready')
+    const prepared = await savedState(page, hasSavedIndex)
     assert.equal(prepared.materials[0].embeddingModelId, searchId)
     assert.equal(prepared.materials[0].preparation.modelId, chatId)
 
