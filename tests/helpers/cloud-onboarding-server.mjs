@@ -30,7 +30,11 @@ export async function onboardingModelServer(protocol = 'openai') {
       requests.push({ kind, url: request.url, body })
       const send = (status, data) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(data)) }
       if (local ? Boolean(request.headers.authorization) : request.headers.authorization !== 'Bearer fixture-only') return send(401, { error: { message: 'Invalid test key' } })
-      if (failures[kind] > 0) { failures[kind]--; return send(429, { error: { message: 'Test quota exceeded; retry after reconnecting.' } }) }
+      if (failures[kind] > 0) {
+        failures[kind]--
+        if (kind === 'discovery') return send(503, { error: { message: 'Model list temporarily unavailable.' } })
+        return send(429, { error: { message: 'Test quota exceeded; retry after reconnecting.' } })
+      }
       if (local && request.url === '/api/ps') return send(200, { models: [] })
       if (local && request.url === '/api/show') return send(200, { model_info: { 'llama.context_length': 8192 } })
       if (local && kind === 'embeddings') return send(200, { embeddings: [[1, 0.5, 0.2, 0.1]] })

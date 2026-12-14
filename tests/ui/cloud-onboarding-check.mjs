@@ -169,12 +169,31 @@ try {
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel('Custom connection API key', { exact: true }).fill('fixture-only')
       await dialog.getByLabel('Save connection').selectOption('session')
+      const chatModel = dialog.getByRole('radio', { name: 'study-chat', exact: true })
+      const alert = dialog.getByRole('alert')
+      // Exercise the retry on Markdown and leave PDF on the ordinary reconnect path.
+      if (extension === 'md') provider.failures.discovery = 1
       await dialog.getByRole('button', { name: 'Connect and find models' }).click()
-      await dialog.getByRole('radio', { name: 'study-chat', exact: true }).check()
+      await chatModel.or(alert).waitFor()
+      const failed = await alert.isVisible()
+      if (extension === 'md') assert.ok(failed, 'Expected a discovery error before retrying')
+      if (failed) {
+        const message = await alert.innerText()
+        if (!/\bTS-CLOUD-005\b/.test(message)) assert.fail(`Model discovery failed after restart: ${message}`)
+        // A dropped connection can fail before reaching the test server.
+        provider.failures.discovery = 0
+        if (extension !== 'md') console.warn(`Retrying model discovery after restart: ${message}`)
+        await dialog.getByRole('button', { name: 'Retry connection', exact: true }).click()
+        await chatModel.or(alert).waitFor()
+        if (await alert.isVisible()) assert.fail(`Model discovery failed on retry: ${await alert.innerText()}`)
+      }
+      await chatModel.check()
       await dialog.getByRole('button', { name: 'Use this model' }).click()
       await dialog.waitFor({ state: 'hidden' })
       const restored = await waitForState(page, state => state.models.length === 2 && state.models.every(m => m.status === 'ready'))
+      assert.deepEqual(restored.models.map(m => m.id).sort(), answered.models.map(m => m.id).sort(), 'Reconnect restores the original chat and search models')
       assert.equal(restored.materials[0].indexedAt, answered.materials[0].indexedAt)
+      if (failed) console.log('PASS: retrying model discovery restores chat and search after TS-CLOUD-005')
       const previousIds = new Set(answered.conversations.flatMap(c => c.messages.map(m => m.id)))
       await nav.getByRole('button', { name: 'Chat', exact: true }).click()
       await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Why do linked leaves help B+ tree range scans?')

@@ -92,6 +92,41 @@ describe('library preparation choices', () => {
     expect(screen.getByRole('button', { name: 'Check chat connection' })).toBeTruthy()
   })
 
+  it('retries model discovery after a network failure when reconnecting chat and search after restart', async () => {
+    const bridge = fixture()
+    bridge.discoverCloudModels.mockResolvedValueOnce({ ok: false, error: { code: 'network', message: 'Could not reach the service.' } })
+    const baseUrl = 'https://provider.example/v1'
+    const models: LocalModel[] = [cloud, search].map(model => ({
+      ...model, baseUrl, status: 'needsRuntime', cloudCredentialStatus: 'reconnect'
+    }))
+    const onModelConnected = vi.fn()
+    render(<PreparationModels models={models} selectedModelId={cloud.id} embeddingId={search.id}
+      settings={{ ...defaultPreparation(), mode: 'ai', modelId: cloud.id }}
+      onSettings={vi.fn()} onEmbedding={vi.fn()} onModelConnected={onModelConnected} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Reconnect chat and search' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.type(dialog.getByLabelText('Custom connection API key'), 'fixture-only')
+    await user.selectOptions(dialog.getByLabelText('Save connection'), 'session')
+    await user.click(dialog.getByRole('button', { name: 'Connect and find models' }))
+    expect((await dialog.findByRole('alert')).textContent).toContain('TS-CLOUD-005')
+    expect(dialog.queryByRole('radio')).toBeNull()
+    expect(bridge.connectCloudGenerator).not.toHaveBeenCalled()
+    expect(onModelConnected).not.toHaveBeenCalled()
+
+    await user.click(dialog.getByRole('button', { name: 'Retry connection' }))
+    await user.click(await dialog.findByRole('radio', { name: 'study-chat' }))
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(bridge.discoverCloudModels).toHaveBeenCalledTimes(2)
+    expect(bridge.discoverCloudModels.mock.calls[1][0]).toMatchObject({ baseUrl, apiKey: 'fixture-only', role: 'generator' })
+    await user.click(dialog.getByRole('button', { name: 'Use this model' }))
+    expect(bridge.connectCloudGenerator).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      baseUrl, apiKey: 'fixture-only', remember: false, modelId: cloud.id, modelName: 'study-chat'
+    }))
+    expect(onModelConnected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: cloud.id }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   for (const chatEngine of ['local', 'cloud'] as const) for (const searchEngine of ['local', 'cloud'] as const) {
     it(`saves ${chatEngine} chat with ${searchEngine} search from a catalog containing both providers`, async () => {
       fixture()
