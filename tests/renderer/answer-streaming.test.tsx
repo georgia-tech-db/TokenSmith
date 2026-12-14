@@ -8,7 +8,7 @@ import type { EngineChatResponse } from '../../src/shared/engine'
 
 vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {}, getDocument: vi.fn() }))
 
-it('replaces an Ollama preview with the final answer and clears the next preview on Stop', async () => {
+it('grows one Ollama preview across updates, replaces it on completion and clears it on Stop', async () => {
   const model = { id: 'local', name: 'Local chat', engine: 'ollama', role: 'generator', status: 'ready',
     ollamaModelName: 'test', addedAt: '' }
   const state = {
@@ -41,12 +41,19 @@ it('replaces an Ollama preview with the final answer and clears the next preview
   await send()
   await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1))
   const [, publish, stream] = sendChatMessage.mock.calls[0]
-  act(() => stream?.('**Partial explanation.** [S2]'))
+  act(() => stream?.('**Partial explanation.**'))
   expect((await screen.findByText('Partial explanation.')).tagName).toBe('STRONG')
-  expect(screen.getByRole('article', { name: 'Streaming answer' }).textContent).not.toContain('[S2]')
+  // Deliver more text only after the first preview has rendered, with the final reply still pending.
+  act(() => stream?.(' Logging enables recovery. [S2]'))
+  await waitFor(() => {
+    const preview = screen.getByRole('article', { name: 'Streaming answer' })
+    expect(preview.textContent).toContain('Partial explanation. Logging enables recovery.')
+    expect(preview.textContent).not.toContain('[S2]')
+  })
   expect(screen.queryByRole('button', { name: 'Open source: Notes, Page 9' })).toBeNull()
   await act(async () => { publish?.(reply, false); pending[0](reply) })
   expect(await screen.findByRole('button', { name: 'Open source: Notes, Page 9' })).toBeTruthy()
+  expect(screen.queryByRole('article', { name: 'Streaming answer' })).toBeNull()
   expect(screen.queryByText('Partial explanation.')).toBeNull()
   expect(screen.getAllByText('Final explanation.')).toHaveLength(1)
 
