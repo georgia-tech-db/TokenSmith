@@ -35,6 +35,8 @@ jobs:
           cache: npm
       - name: Install Node dependencies
         run: npm ci
+      - name: Check Verify fixtures and scoring offline
+        run: node --test tests/unit/typescript/verify-benchmark.test.mjs
       - name: Set up bundled Python
         run: npm run setup:python-runtime
       - name: Read pinned Ollama model

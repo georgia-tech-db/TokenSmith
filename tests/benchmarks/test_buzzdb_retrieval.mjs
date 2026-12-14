@@ -102,12 +102,21 @@ export function benchmarkPassed(suites) {
   return suites.every(suite => suite.gate ? suite.gate.passed : suite.total > 0 && suite.passed === suite.total)
 }
 
+function verifyMetrics({ caught, wrong, wronglyFlagged, correct, errors }) {
+  const ratio = (count, total) => total ? count + '/' + total : 'n/a'
+  return 'Wrong or unsupported caught ' + ratio(caught, wrong) +
+    ', correct wrongly flagged ' + ratio(wronglyFlagged, correct) + ', errors ' + errors
+}
+
 function printSummary(suites) {
-  console.log(suites.some(s => s.reviewStatus === 'graded')
+  if (suites.some(s => s.name?.startsWith('verify_'))) {
+    console.log('Study benchmark including Verify on fixed passages')
+  } else console.log(suites.some(s => s.reviewStatus === 'graded')
     ? 'Study benchmark (retrieval, conversation contracts, and graded live answers):'
     : 'Study benchmark (evidence coverage and conversation contracts; not generated-answer accuracy):')
   for (const suite of suites) {
     console.log(`- ${suite.label}: ${suite.passed}/${suite.total} ${suite.unit}`)
+    if (suite.name?.startsWith('verify_') && suite.summary) console.log('  ' + verifyMetrics(suite.summary))
     if (suite.gate) console.log(`  Regression gate: ${suite.gate.passed ? 'PASS' : 'FAIL'}; known baseline failures: ${suite.gate.knownFailures.join(', ') || 'none'}`)
   }
   return benchmarkPassed(suites)
@@ -156,7 +165,12 @@ export function formatBenchmarkSummary(suites) {
       : '**Scope:** app-matched Ollama Nomic embeddings + production hybrid retrieval. Conversation contracts use a mocked resolver/search. No generated-answer accuracy is claimed.', '',
     'Reference answers are authored expectations, not model output or automatically graded answers. Evidence excerpts are shortened for display; the JSON report retains full selected context.', '',
     '| Suite | Passed / Completed | Rate |', '| --- | --- | --- |',
-    ...suites.map((suite) => `| ${escapeCell(suite.label)} | ${suite.passed}/${suite.total} | ${suite.total ? (100 * suite.passed / suite.total).toFixed(1) : '0.0'}% |`),
+    ...suites.map((suite) => suite.name?.startsWith('verify_') && suite.summary
+      ? `| ${escapeCell(suite.label)} | ${suite.passed}/${suite.total} reviews completed | — |`
+      : `| ${escapeCell(suite.label)} | ${suite.passed}/${suite.total} | ${suite.total ? (100 * suite.passed / suite.total).toFixed(1) : '0.0'}% |`),
+    '', ...suites.filter(s => s.name?.startsWith('verify_') && s.summary).map(s =>
+      '- **' + escapeCell(s.label) + '** — ' + verifyMetrics(s.summary)
+    ),
     '', ...suites.filter((suite) => suite.model && suite.name !== 'reasoning_answers').map((suite) =>
       `Embedder: \`${escapeCell(suite.model)}\`, digest \`${escapeCell(suite.modelDigest)}\`, Ollama \`${escapeCell(suite.ollamaVersion)}\`. Fresh query embedding time: ${(suite.measurements?.fresh_query_embedding_seconds ?? 0).toFixed(2)}s.`
     ),
@@ -198,6 +212,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       suites.push(await runBuzzdbReasoningBenchmark({ graded: process.argv.includes('--graded') }))
     } catch (error) {
       suites.push(failureSuite('reasoning_answers', 'live reasoning execution', error))
+    }
+  }
+
+  if (process.argv.includes('--verify')) {
+    for (const dataset of ['authored', 'generated']) {
+      try {
+        const { runVerifySuite } = await import('./verify_answer_benchmark.mjs')
+        suites.push(await runVerifySuite(dataset))
+      } catch (error) {
+        suites.push(failureSuite('verify_' + dataset, 'Verify ' + dataset, error))
+      }
     }
   }
 

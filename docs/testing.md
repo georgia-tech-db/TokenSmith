@@ -84,6 +84,38 @@ Changes to the model, parsed chunks, or embedding input preparation invalidate
 the cache; question or ranking changes alone can reuse the book vectors.
 Set `TOKENSMITH_BENCHMARK_REPORT_PATH` to save the combined JSON results locally.
 
+### Verify answer accuracy
+
+Add `--verify` to evaluate Verify on fixed BuzzDB passages with local Ollama.
+The default is `gemma4:e4b`. Install `nomic-embed-text` too for E4B's combined
+support score.
+
+```sh
+# One development question from each set
+VERIFY_SPLIT=dev VERIFY_CASES=1 npm run test:benchmark -- --verify
+
+# All 12 held-out questions using the same model for both sets
+VERIFY_SPLIT=heldout TOKENSMITH_BENCHMARK_MODEL=gemma4:26b npm run test:benchmark -- --verify
+```
+
+Omit both filters to evaluate all 35 questions. The report separates the
+230 authored answers from 105 saved llama3.2 answers. The latter have AI
+labels, including borderline cases. Both `wrong` and `partly_wrong` count as
+answers that should be flagged. The reviewer receives the original question
+and passages without the labels.
+
+Each answer counts once. The report separates wrong or unsupported answers
+caught from correct answers wrongly flagged. A flag is any sentence shown in
+red by the app (contradicted, unsupported or mixed evidence). The completion
+rate measures how many reviews finished. Failed or incomplete reviews are
+excluded from both accuracy metrics and make the command exit unsuccessfully.
+CI checks the data and scoring offline.
+
+For a resumable run of the authored set alone, use
+`npm run test:benchmark:verify -- gemma4:26b tmp/verify-26b.json`. Rerun the
+same command to retry failures. Choose a fresh path after changing the verifier
+or updating a model in place. Combined runs always start fresh.
+
 ### Harder BuzzDB Questions
 
 The regular benchmark has 33 live hybrid-retrieval questions. BuzzDB contributes

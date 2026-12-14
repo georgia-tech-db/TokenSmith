@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { Loader2, ShieldCheck } from 'lucide-react'
-import type { AnswerReview as AnswerReviewData, ChatSource, ReviewClaim, ReviewVerdict } from '@shared/app-state'
+import type { AnswerReview as AnswerReviewData, ChatSource, ReviewClaim } from '@shared/app-state'
 import { MessageText } from './MessageText'
 import { isReviewTestedModel } from '@shared/model-catalog'
-
-type ReviewGroup = ReviewVerdict | 'mixed'
+import { isFlaggedReviewGroup, reviewGroup, type ReviewGroup } from '@shared/review-group'
 
 const groups: Array<{ verdict: ReviewGroup; title: string }> = [
   { verdict: 'contradicted', title: 'Contradicted by the sources' },
@@ -24,18 +23,11 @@ const countLabels: Record<ReviewGroup, string> = {
   mixed: 'mixed evidence'
 }
 
-function groupOf(claim: ReviewClaim): ReviewGroup {
-  if (claim.verdict === 'background' || claim.verdict === 'unchecked') return claim.verdict
-  if (claim.supportedConfidence !== undefined &&
-      (claim.supportedConfidence >= 0.5) !== (claim.verdict === 'supported')) return 'mixed'
-  return claim.verdict
-}
-
 const titleOf = Object.fromEntries(groups.map(({ verdict, title }) => [verdict, title])) as Record<ReviewGroup, string>
 
 function reviewSummary(claims: ReviewClaim[]): string {
   return groups
-    .map(({ verdict }) => [verdict, claims.filter((claim) => groupOf(claim) === verdict).length] as const)
+    .map(({ verdict }) => [verdict, claims.filter((claim) => reviewGroup(claim) === verdict).length] as const)
     .filter(([, count]) => count > 0)
     .map(([verdict, count]) => `${count} ${countLabels[verdict]}`)
     .join(' · ')
@@ -83,8 +75,8 @@ export function AnswerReview({ review, onOpenSource }: {
     </p>}
     <p className="answer-review-text">
       {review.claims.map((claim, index) => {
-        const group = groupOf(claim)
-        const flagged = group === 'contradicted' || group === 'unsupported' || group === 'mixed'
+        const group = reviewGroup(claim)
+        const flagged = isFlaggedReviewGroup(group)
         const score = claim.supportedConfidence !== undefined && claim.verdict !== 'background' && claim.verdict !== 'unchecked'
           ? ` Support score ${Math.round(claim.supportedConfidence * 100)}/100.` : ''
         return <span key={index}>
