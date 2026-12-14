@@ -56,6 +56,18 @@ it('keeps the legacy destination notice and runs verification through the status
   await act(async () => finishReview(result))
   expect(await screen.findByText(/1 of 1 sentence checked/)).toBeTruthy()
   expect(status.getByRole('button', { name: 'Verification complete' })).toBeTruthy()
+  const summary = screen.getByText('Sentence details')
+  const details = summary.closest('details')
+  await userEvent.click(summary)
+  expect(details?.open).toBe(true)
+  screen.getByRole('button', { name: 'Collapse verification details' }).focus()
+  await userEvent.keyboard('{Enter}')
+  expect(details?.open).toBe(false)
+  expect(document.activeElement).toBe(summary)
+  expect(screen.getByText('1 supported')).toBeTruthy()
+  await userEvent.click(summary)
+  expect(details?.open).toBe(true)
+  expect(within(details!).getByText('Supported by the sources')).toBeTruthy()
   expect(reviewAnswer).toHaveBeenCalledTimes(2)
   expect(reviewAnswer.mock.calls[0][0]).toMatchObject({
     model: { id: model.id }, question: 'What does the catalog keep?', answer: message.text, sources: [source]

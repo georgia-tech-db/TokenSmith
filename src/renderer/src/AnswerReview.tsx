@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ChevronUp, ShieldCheck } from 'lucide-react'
 import type { AnswerReview as AnswerReviewData, ChatSource, ReviewClaim, ReviewVerdict } from '@shared/app-state'
 import { SourceCitation } from './SourceCitation'
 import { MessageText } from './MessageText'
@@ -51,6 +51,12 @@ export function AnswerReview({ review, onOpenSource }: {
   onOpenSource: (source: ChatSource, sources: ChatSource[]) => void
 }) {
   const [showCorrection, setShowCorrection] = useState(false)
+  const details = useRef<HTMLDetailsElement>(null)
+  function collapseDetails() {
+    if (!details.current) return
+    details.current.open = false
+    details.current.querySelector('summary')?.focus()
+  }
   const checked = review.claims.filter(claim => claim.verdict !== 'unchecked').length
   return <section className="answer-review" aria-label="Verification">
     <header>
@@ -61,7 +67,7 @@ export function AnswerReview({ review, onOpenSource }: {
     {review.totalSentences !== undefined && <p className="answer-review-caveat">
       {checked} of {review.totalSentences} {review.totalSentences === 1 ? 'sentence' : 'sentences'} checked
     </p>}
-    {review.claims.length > 0 && <details className="answer-review-group">
+    {review.claims.length > 0 && <details ref={details} className="answer-review-group">
       <summary>Sentence details</summary>
       <ul>{review.claims.map((claim, index) => {
         const group = groupOf(claim)
@@ -80,6 +86,9 @@ export function AnswerReview({ review, onOpenSource }: {
             <small>Support score {Math.round(claim.supportedConfidence * 100)}/100</small>}
         </li>
       })}</ul>
+      <button type="button" className="answer-review-collapse" aria-label="Collapse verification details" onClick={collapseDetails}>
+        <ChevronUp size={14} aria-hidden="true" />Collapse
+      </button>
     </details>}
     {review.missingAssumptions.length > 0 && <div className="answer-review-group verdict-assumption">
       <h5>Assumptions</h5>
