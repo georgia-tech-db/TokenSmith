@@ -64,6 +64,15 @@ interface Props extends StudyPanels {
   progress: GenerationProgressApi
 }
 
+// Preparing a question the student might never open must not issue a paid cloud request.
+function canPrefetch(model: LocalModel | undefined) {
+  if (!model || model.status !== 'ready' || model.engine !== 'ollama') return false
+  if (/[:-]cloud(?:$|:)/i.test(model.ollamaModelName ?? '')) return false
+  if (!model.ollamaBaseUrl) return true
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(model.ollamaBaseUrl).hostname) }
+  catch { return false }
+}
+
 type SaveAction = { sessionId: string; kind: 'import' | 'response' | 'completion' | 'navigation' }
 export function PracticeScreen(props: Props) {
   const { state, onChange, isActive, models, catalog, settings, progress } = props
@@ -88,6 +97,11 @@ export function PracticeScreen(props: Props) {
   const { state: passage, controller: sourcePreview } = useSourcePane()
   const [reviewOpen, setReviewOpen] = useState(false)
   const operation = useRef<{ id: string; controller: AbortController; sessionId: string; scopeKey: string } | null>(null)
+  // The next question is generated while the current one is on screen and saved when the student asks for it.
+  type Generated = { prepared: PracticeSession; generated: PracticeQuestion | null; generationMs: number; cursor: (current: PracticeSession) => PracticeSession }
+  const prefetchFor = useRef<string | null>(null)
+  const prefetch = useRef<{ id: string; controller: AbortController; sessionId: string; modelId: string; scopeKey: string
+    sources: ChatSource[]; settled: boolean; result: Promise<Generated | undefined> } | null>(null)
   const session = state.sessions.find(item => item.id === state.activeSessionId)
   const mastery = useMemo(() => practiceMastery(state.sessions, [], state.masteryRecords), [state.sessions, state.masteryRecords])
   const sessionTopics = session ? practiceTopics(session) : []
@@ -131,8 +145,15 @@ export function PracticeScreen(props: Props) {
     stop(); setError(''); setReviewOpen(false)
     props.onScopeChange(scope)
   }
+  function cancelPrefetch() {
+    prefetchFor.current = null
+    const job = prefetch.current
+    prefetch.current = null
+    if (job && !job.settled) { job.controller.abort(); void window.tokensmith?.cancelChatRequest(job.id).catch(() => {}) }
+  }
   function stop() {
     setAutoNext(undefined)
+    cancelPrefetch()
     const job = operation.current
     operation.current = null
     if (job) {
@@ -148,6 +169,7 @@ export function PracticeScreen(props: Props) {
     const job = operation.current
     if (job) { job.controller.abort(); progress.cancel(job.id); void window.tokensmith?.cancelChatRequest(job.id).catch(() => {}) }
     operation.current = null
+    cancelPrefetch()
     sourcePreview.dismiss()
   }, [progress])
   // Scope can also change in Chat while this screen is hidden.
@@ -319,7 +341,7 @@ export function PracticeScreen(props: Props) {
   }
   function generate(target: PracticeSession) {
     setAutoNext(undefined)
-    if (target.assessment || retryDelay > 0 || studyScopeKey(target.documents) !== scopeKey) return
+    if (target.assessment || mixedSession || retryDelay > 0 || studyScopeKey(target.documents) !== scopeKey) return
     if (!practiceTopics(target).length) { chooseSession(); return }
     if (practiceTopics(target).every(t => t.prepared) && !practiceQuestionPlan(target).source) {
       updateSession(target.id, current => ({ ...current, sourcesExhausted: true }))
@@ -328,29 +350,80 @@ export function PracticeScreen(props: Props) {
     if (!target.documents.every(doc => documents.some(available => studyDocumentKey(available) === studyDocumentKey(doc)))) {
       setError(appError('TS-LIB-001').message); return
     }
-    let prepared = target
     sourcePreview.dismiss()
+    const ready = prefetch.current?.sessionId === target.id && prefetch.current.modelId === target.modelId &&
+      prefetch.current.scopeKey === scopeKey ? prefetch.current : undefined
     void perform(target, 'Preparing question', async (client, id, signal) => {
-      prepared = await client.prepareTopic(target, signal, id)
-      return client.question(prepared, id, signal, (questionSourceCursor, candidates, questionTargetAnswer, selectedTopic) => {
+      if (ready) {
+        if (!ready.settled) readWhileWaiting(id, ready.sources)
+        const result = await ready.result
+        if (prefetch.current === ready) prefetch.current = null
+        signal.throwIfAborted()
+        if (result) return result
+      }
+      return ask(client, target, id, signal, (cursor, candidates) => {
         if (operation.current?.id !== id || signal.aborted) return
-        // Retry advances the passage but retains the same randomly chosen key.
-        updateSession(target.id, current => ({ ...current, topic: prepared.topic, topics: prepared.topics, questionTargetAnswer,
-          ...(prepared.topics ? { topicSourceCursors: { ...current.topicSourceCursors, [practiceTopicKey(selectedTopic)]: questionSourceCursor } } : { questionSourceCursor }) }))
+        updateSession(target.id, cursor)
         progress.stage(id, 'Preparing question')
-        setPendingSources(candidates)
-        const source = candidates[0]
-        if (activeSession.current.active && settings.application.showSources && settings.application.readWhileWaiting && source && navigableSource(source)) {
-          if (sourcePreview.open(id, candidates)) setMaterialsOpen(true)
-        }
+        readWhileWaiting(id, candidates)
       })
-    }, (generated, generationMs) => {
+    }, ({ prepared, generated, generationMs, cursor }) => {
+      // Only a newly generated question can start another request. Give a recovering model a break after a retry.
+      prefetchFor.current = generated && !error ? generated.id : null
       updateSession(target.id, current => generated
-        ? { ...current, topic: prepared.topic, topics: prepared.topics, questionTargetAnswer: undefined,
+        ? { ...cursor(current), topic: prepared.topic, topics: prepared.topics, questionTargetAnswer: undefined,
           questions: [...current.questions, { ...generated, generationMs, item: { id: generated.id, version: '1', keyVersion: '1', origin: 'generated' as const } }], currentIndex: current.questions.length }
-        : { ...current, topic: prepared.topic, topics: prepared.topics, sourcesExhausted: true })
+        : { ...cursor(current), topic: prepared.topic, topics: prepared.topics, sourcesExhausted: true })
     })
   }
+  function readWhileWaiting(id: string, candidates: ChatSource[]) {
+    setPendingSources(candidates)
+    const source = candidates[0]
+    if (activeSession.current.active && settings.application.showSources && settings.application.readWhileWaiting && source && navigableSource(source)) {
+      if (sourcePreview.open(id, candidates)) setMaterialsOpen(true)
+    }
+  }
+  async function ask(client: ReturnType<typeof createPracticeClient>, target: PracticeSession, id: string, signal: AbortSignal,
+    onSelection: (cursor: (current: PracticeSession) => PracticeSession, candidates: ChatSource[]) => void): Promise<Generated> {
+    const prepared = await client.prepareTopic(target, signal, id)
+    const started = performance.now()
+    let cursor = (current: PracticeSession) => current
+    const generated = await client.question(prepared, id, signal, (questionSourceCursor, candidates, questionTargetAnswer, selectedTopic) => {
+      // Retry advances the passage but retains the same randomly chosen key.
+      cursor = current => ({ ...current, topic: prepared.topic, topics: prepared.topics, questionTargetAnswer,
+        ...(prepared.topics ? { topicSourceCursors: { ...current.topicSourceCursors, [practiceTopicKey(selectedTopic)]: questionSourceCursor } } : { questionSourceCursor }) })
+      onSelection(cursor, candidates)
+    })
+    return { prepared, generated, generationMs: performance.now() - started, cursor }
+  }
+  function prefetchNext(target: PracticeSession) {
+    if (prefetch.current || operation.current || target.assessment || !window.tokensmith) return
+    if (!practiceTopics(target).every(t => t.prepared) || !practiceQuestionPlan(target).source) return
+    const selectedModel = models.find(item => item.id === target.modelId)
+    if (!selectedModel || !canPrefetch(selectedModel)) return
+    if (!target.documents.every(doc => documents.some(available => studyDocumentKey(available) === studyDocumentKey(doc)))) return
+    const id = crypto.randomUUID()
+    const controller = new AbortController()
+    const client = createPracticeClient(window.tokensmith, selectedModel, settings, { materials: props.materials, embeddingModels: props.embeddingModels }, state.sessions, Math.random, state.masteryRecords)
+    const job = { id, controller, sessionId: target.id, modelId: target.modelId, scopeKey: studyScopeKey(target.documents), sources: [] as ChatSource[], settled: false,
+      // Nothing is saved until the student asks for the question. A failed prefetch leaves the session as it was.
+      result: ask(client, target, id, controller.signal, (_cursor, candidates) => { job.sources = candidates }).catch(() => {
+        // Next question then generates in view and reports any failure as it does today.
+        if (prefetch.current === job) prefetch.current = null
+        return undefined
+      }).finally(() => { job.settled = true }) }
+    prefetch.current = job
+  }
+  useEffect(() => {
+    const job = prefetch.current
+    if (job && (!isActive || !session || mixedSession || job.sessionId !== session.id ||
+      job.modelId !== session.modelId || job.scopeKey !== scopeKey || !canPrefetch(model))) cancelPrefetch()
+    if (pending || !question || prefetchFor.current !== question.id) return
+    prefetchFor.current = null
+    if (!isActive || document.hidden || !session || fixedQuestions || mixedSession || reviewOpen || answered(question) ||
+      session.currentIndex !== session.questions.length - 1 || studyScopeKey(session.documents) !== scopeKey) return
+    prefetchNext(session)
+  }, [isActive, session?.id, session?.modelId, scopeKey, mixedSession, model, question?.id, pending, reviewOpen])
   function start(topic: PracticeTopic, topics?: PracticeTopic[]) {
     if (!isActive || session || !model || !available || operation.current || submitting.current || unsaved || !scopeReady || !topic.title.trim()) return
     const scope = documents.filter(item => selected.includes(studyDocumentKey(item)))

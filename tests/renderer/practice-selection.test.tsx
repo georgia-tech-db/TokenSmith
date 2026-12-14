@@ -87,6 +87,73 @@ function questionFixture() {
   return { ...f, source }
 }
 
+async function startGeneratedPractice(model: Record<string, string>) {
+  const f = questionFixture()
+  f.state().practice.sessions = []
+  f.state().practice.activeSessionId = undefined
+  Object.assign(f.state().models[0], model)
+  Object.assign(f.bridge, { searchLibrary: vi.fn(async () => ({ sources: [f.source] })) })
+  const reply = (question: string) => ({ text: JSON.stringify({ question, correctAnswer: true,
+    objective: 'Photosynthesis', criteria: [{ id: 'c1', description: 'Sunlight', evidence: [{ sourceKey: 'course/1:1:one', quote: f.source.excerpt }] }],
+    assumptions: [], explanation: 'Sunlight provides energy.' }), sources: [f.source] })
+  let finish!: () => void
+  const next = new Promise(resolve => { finish = () => resolve(reply('Sunlight supplies energy.')) })
+  f.bridge.sendChatMessage.mockResolvedValueOnce(reply('Leaves make sugars.')).mockReturnValueOnce(next)
+  const user = userEvent.setup()
+  render(<App />)
+  await act(async () => f.resolve([available]))
+  await user.type(await screen.findByLabelText('Your topic'), 'Photosynthesis')
+  await user.click(screen.getByRole('button', { name: 'Start practice' }))
+  await screen.findByRole('button', { name: 'True' })
+  return { ...f, user, finish, session: () => f.state().practice.sessions[0] }
+}
+
+it('shares one in-flight local question with Next and only commits its passage on advance', async () => {
+  const f = await startGeneratedPractice({ engine: 'ollama', ollamaModelName: 'gemma4:26b' })
+  await waitFor(() => expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2))
+  expect(f.bridge.sendChatMessage.mock.calls.map(([request]) => JSON.parse(request.prompt).questionNumber)).toEqual([1, 2])
+  expect(f.session().questions).toHaveLength(1)
+  expect(f.session().questionSourceCursor).toBe(1)
+  expect(f.session().questionTargetAnswer).toBeUndefined()
+  await f.user.click(screen.getByRole('button', { name: 'True' }))
+  await f.user.click(screen.getByRole('button', { name: 'Next question' }))
+  await screen.findByRole('button', { name: 'Preparing question…' })
+  await act(async () => f.finish())
+  await waitFor(() => expect(f.session().questions).toHaveLength(2))
+  expect(f.session().questions[0].attempts[0].answer).toBe('True')
+  expect(f.session().currentIndex).toBe(1)
+  expect(f.session().questionSourceCursor).toBe(2)
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2)
+})
+
+it('cancels the local question on leaving Practice and ignores a late reply when returning', async () => {
+  const f = await startGeneratedPractice({ engine: 'ollama', ollamaModelName: 'gemma4:26b' })
+  await waitFor(() => expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2))
+  const next = f.bridge.sendChatMessage.mock.calls[1][0]
+  await f.user.click(screen.getByRole('button', { name: 'Chat' }))
+  expect(f.bridge.cancelChatRequest).toHaveBeenCalledWith(next.requestId)
+  await act(async () => f.finish())
+  await f.user.click(screen.getByRole('button', { name: 'Practice' }))
+  await screen.findByRole('button', { name: 'True' })
+  expect(f.session().questions).toHaveLength(1)
+  expect(f.session().questionSourceCursor).toBe(1)
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2)
+})
+
+for (const [name, model] of [
+  ['cloud provider', { engine: 'remote' }],
+  ['hosted Ollama', { engine: 'ollama', ollamaBaseUrl: 'https://provider.example', ollamaModelName: 'test' }],
+  ['Ollama cloud model', { engine: 'ollama', ollamaModelName: 'test:cloud' }]
+] as const) it(`generates on demand for a ${name}`, async () => {
+  const f = await startGeneratedPractice(model)
+  await f.user.click(screen.getByRole('button', { name: 'True' }))
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledOnce()
+  await f.user.click(screen.getByRole('button', { name: 'Next question' }))
+  await waitFor(() => expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2))
+  await act(async () => f.finish())
+  await waitFor(() => expect(f.session().questions).toHaveLength(2))
+})
+
 for (const structured of [false, true]) for (const engine of ['ollama', 'remote']) it(`${structured ? 'coded' : 'legacy'} ${engine} timeout shows useful advice and retries the same question without losing its documents`, async () => {
   const f = questionFixture()
   Object.assign(f.state().models[0], { engine, name: engine === 'ollama' ? 'Ollama gemma4:26b' : 'Cloud chat', ollamaModelName: 'gemma4:26b' })

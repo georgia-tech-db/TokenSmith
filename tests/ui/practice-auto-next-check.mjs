@@ -18,7 +18,7 @@ try {
     assert.equal(await button('Next question').isDisabled(), true)
     const first = (await session()).questions[0]
     await button(first.correctAnswer ? 'False' : 'True').click(); await idlePractice(page)
-    assert.equal(await calls(), 1)
+    assert.equal(await calls(), 2, 'The next question is prepared while the first is on screen')
     assert.equal((await session()).currentIndex, 0)
     await practice.getByText('Incorrect', { exact: true }).waitFor()
     assert.equal(await button('True').isDisabled(), true)
@@ -58,7 +58,7 @@ try {
     await page.waitForTimeout(5500)
     await idlePractice(page)
     const advanced = mode === 'advance' || mode === 'manual'
-    assert.equal(await calls(), advanced ? 2 : 1)
+    assert.equal(await calls(), 2, 'The question ahead is prepared once, shown only on advance')
     assert.equal((await session()).currentIndex, advanced ? 1 : 0)
     if (!advanced) {
       await button('Next question').click(); await idlePractice(page)
@@ -67,7 +67,8 @@ try {
     await button('View results').waitFor()
     assert.equal(await button('Stay here').count(), 0, 'Final answer does not start a timer')
     await page.waitForTimeout(5500)
-    assert.equal(await calls(), 2, 'No generation beyond the final question')
+    // Opening Settings cancels the question prepared ahead, so that run prepares the final question in view.
+    assert.equal(await calls(), mode === 'settings' ? 3 : 2, 'No generation beyond the final question')
   }
   console.log('Quiz navigation: delayed advance, Stay here, settings opt-out, manual Next, completion, reload, desktop/mobile.')
 } finally { await browser.close() }
