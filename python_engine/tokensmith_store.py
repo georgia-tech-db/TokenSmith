@@ -1485,7 +1485,8 @@ def expand_source_units(
                 'query_embedding_model': hit.get('query_embedding_model'),
                 'chunk_size': len(text), 'word_count': len(text.split()),
                 'page_end': parts[-1]['page_end'], 'line_to': parts[-1]['line_to'],
-                'unit_complete': True, 'source_chunk_ids': [p['stable_chunk_id'] for p in parts]})
+                'unit_complete': True, 'source_chunk_ids': [p['stable_chunk_id'] for p in parts],
+                'source_rowids': [p['rowid'] for p in parts]})
     return expanded
 
 
