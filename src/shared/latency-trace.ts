@@ -66,7 +66,7 @@ const stageCatalog: ReadonlyArray<StageCatalogEntry> = [
     id: 'Question understanding',
     label: 'Question understanding',
     description:
-      'Checks whether your question builds on earlier messages or a highlighted passage, removes unrelated framing from the search query, resolves follow-up references, and decides whether step-by-step reasoning is needed.',
+      'Checks whether your question builds on earlier messages or a highlighted passage, removes unrelated framing from the search query, resolves follow-up references, and decides whether the answer needs reasoning or a calculator.',
     aliases: ['Rewriting', 'Question rewrite', 'Question routing'],
     topLevelRank: 0
   },
@@ -79,12 +79,19 @@ const stageCatalog: ReadonlyArray<StageCatalogEntry> = [
     topLevelRank: 1
   },
   {
+    id: 'Calculator',
+    label: 'Calculator',
+    description: 'Uses the selected model to identify the arithmetic and computes the results locally.',
+    aliases: [],
+    topLevelRank: 2
+  },
+  {
     id: 'Context packing',
     label: 'Context packing',
     description:
       'Selects and trims retrieved course passages so your question, evidence, and reserved answer space fit comfortably inside the model context budget.',
     aliases: ['Prompt preparation', 'Source packing'],
-    topLevelRank: 2
+    topLevelRank: 3
   },
   {
     id: 'Answer generation',
@@ -92,7 +99,7 @@ const stageCatalog: ReadonlyArray<StageCatalogEntry> = [
     description:
       'Runs the AI model on your question and packed course passages to produce a source-grounded answer.',
     aliases: ['Generation'],
-    topLevelRank: 3
+    topLevelRank: 4
   },
   {
     id: 'Follow-up suggestions',
@@ -100,7 +107,7 @@ const stageCatalog: ReadonlyArray<StageCatalogEntry> = [
     description:
       'Generates optional follow-up questions in the background after your answer appears so you can continue exploring the topic.',
     aliases: ['Suggestions'],
-    topLevelRank: 4
+    topLevelRank: 5
   },
   {
     id: 'Query encoding',

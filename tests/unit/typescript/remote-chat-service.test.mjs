@@ -344,3 +344,25 @@ test('runRemoteStudyEngine identifies the unavailable model without exposing pro
     )
   })
 })
+
+test('remote study chat plans with the selected model and receives locally computed decimal results', async () => {
+  const calls = []
+  await withMockFetch(async (_url, options) => {
+    const body = JSON.parse(options.body)
+    calls.push(body)
+    const content = calls.length === 1
+      ? JSON.stringify({ decision: 'calculate', steps: [{ label: 'Sum', op: 'add', args: ['0.1', '0.2'] }] })
+      : 'The sum is 0.3.'
+    return { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content } }] }) }
+  }, async () => {
+    const answer = await runRemoteStudyEngine(remoteStudyRequest({
+      prompt: 'What is 0.1 + 0.2?', calculator: true, retrievedSources: []
+    }))
+    assert.equal(calls.length, 2)
+    assert.equal(calls[0].model, calls[1].model)
+    assert.match(calls[0].messages[0].content, /identify the numerical quantities/)
+    assert.ok(calls[1].messages.some(m => m.content.includes('"result":"0.3"')))
+    assert.equal(answer.text, 'The sum is 0.3.')
+    assert.ok(answer.latencyTrace.spans.some(span => span.stage === 'Calculator'))
+  })
+})

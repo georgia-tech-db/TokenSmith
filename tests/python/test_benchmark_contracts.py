@@ -1,16 +1,18 @@
 from contextlib import redirect_stdout
 import io
 import json
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
+from python_engine import tokensmith_engine as engine
 from tests.benchmarks import test_buzzdb_embeddings as benchmark
 from tests.benchmarks import buzzdb_live_worker
 from tests.benchmarks.test_buzzdb_grounding import (
-    assert_all_case_chunks_exist, load_grounding_cases, normalize_text, validate_grounding_case,
+    assert_all_case_chunks_exist, load_buzzdb_fixture, load_grounding_cases, normalize_text, validate_grounding_case,
 )
 
 
@@ -53,8 +55,13 @@ class BenchmarkContractTests(unittest.TestCase):
 
     def test_reasoning_cases_extend_real_retrieval_without_replacing_basic_cases(self):
         cases = load_grounding_cases()
-        self.assertEqual(len(cases), 21)
-        self.assertEqual(len({case["id"] for case in cases}), 21)
+        self.assertEqual(len(cases), 27)
+        self.assertEqual(len({case["id"] for case in cases}), len(cases))
+        plain = [case for case in cases if case.get("category") == "plain_language"]
+        self.assertEqual(len(plain), 6)
+        for case in plain:
+            self.assertNotIn("retrievalQuery", case)
+            self.assertTrue(case["expectedChunkIds"] and case["requiredContext"])
         self.assertEqual(sum(bool(case.get("evidenceGroups")) for case in cases), 11)
         regressions = cases[-5:]
         self.assertEqual([case["category"] for case in regressions],
@@ -70,6 +77,37 @@ class BenchmarkContractTests(unittest.TestCase):
             ids = list(dict.fromkeys(chunk_id for group in case["evidenceGroups"] for chunk_id in group["chunkIds"]))
             context = normalize_text("\n".join(chunks[chunk_id]["text"] for chunk_id in ids))
             self.assertEqual(validate_grounding_case(case, [], ids, context), [], case["id"])
+
+    def test_plain_language_leaf_links_retrieve_the_reason_without_citing_generated_text(self):
+        # Frozen gemma4:e4b output for three prose passages. The question omits
+        # "range scan", and the book also discusses linking expression tree leaves.
+        terms = {
+            "ch09.026": (
+                "The leaf nodes are the bottom level of the tree where the actual information is stored, "
+                "and they are linked together in a sequence."
+            ),
+            "ch09.079": (
+                "When we put the numbers 1, 2, and 3 into the main starting spot, that spot gets "
+                "completely full."
+            ),
+            "ch09.101": (
+                "Because the actual information is only kept at the bottom level of the B+ Tree, it can "
+                "link all the bottom nodes together like a chain, which makes it super fast to find "
+                "groups of records that are close to each other."
+            ),
+        }
+        with tempfile.TemporaryDirectory() as root:
+            load_buzzdb_fixture(root, search_terms=terms)
+            sources = engine.search_library({
+                "userDataPath": root, "query": "Why do we link the leaves of a B+ tree together?",
+                "searchMode": "keyword", "limit": 4,
+                "materials": [{"id": "1", "status": "ready", "isActive": True}],
+            })["sources"]
+        evidence = {source["tokensmithChunkId"]: source["context"] for source in sources}
+        self.assertIn("ch09.101", evidence)
+        self.assertIn("adjacent leaf and continue scanning", evidence["ch09.101"])
+        for sentence in terms.values():
+            self.assertNotIn(sentence, json.dumps(sources))
 
     def test_code_and_table_evidence_cannot_pass_on_ids_with_missing_text(self):
         chunks = {chunk["tokensmithChunkId"]: chunk["text"] for chunk in benchmark.all_chunks()}

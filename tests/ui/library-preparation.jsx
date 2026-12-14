@@ -30,8 +30,12 @@ function Fixture() {
   const [materials, setMaterials] = useState([{ id: '1', collectionId: 'test', title: 'Mixed reference library', error: parameters.has('needs-topics') ? 'Finish or resume book preparation to generate chapter topics.' : undefined, status: parameters.has('needs-topics') ? 'needsReview' : parameters.has('lifecycle') ? 'indexing' : 'ready', indexedAt: '2026-09-13', path: '/sample/documents', isActive: true, fileCount: 5, chunkCount: 5, indexing: {...(parameters.has('ocr-stage')?{stage:'OCR',stagePercent:60,stageCompleted:60,stageTotal:100,estimatedRemainingMs:20000}:{}),percent:82,phase:parameters.has('parsing')?'parsing':'topics',message:parameters.has('ocr-stage')?'Rapid OCR — page 60 of 100: reference.pdf':'Extracting topics · Database Book · Chapter 5 — Buffer Management · Pages 23–28 · Part 6 of 18 · 58 topics saved · Gemma 4 E4B'}, preparation: parameters.has('unprepared') ? undefined : preparation }])
   const [notice, setNotice] = useState('')
   function start(id, path, model, options) {
-    if (options.preparation.mode === 'basic' && options.preparation.extractTopics === false && options.preparation.ocr !== 'gemma' && (options.preparationModel || options.preparation.modelId)) {
+    if (options.preparation.mode === 'basic' && options.preparation.extractTopics === false && options.preparation.ocr !== 'gemma'
+        && !options.preparation.plainLanguageTerms && (options.preparationModel || options.preparation.modelId)) {
       throw new Error('Basic must not submit a preparation model')
+    }
+    if (options.preparation.plainLanguageTerms && !options.preparationModel) {
+      throw new Error('Plain-language search terms require a preparation model')
     }
     setNotice(`Started ${options.preparation.mode} preparation. Model: ${options.preparationModel?.name || 'None'}. Instructions: ${options.preparation.instructions || 'None'}`)
     setMaterials(items => items.map(m => m.id === id ? { ...m, status: 'ready', indexedAt: new Date().toISOString(), preparation: options.preparation, fileCount: 5, chunkCount: 5 } : m))

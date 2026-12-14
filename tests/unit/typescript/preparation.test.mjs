@@ -2,12 +2,20 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { requireTranspiledTs } from './ts-module-loader.mjs'
 
-const { defaultPreparation } = requireTranspiledTs('src/shared/preparation.ts')
+const { defaultPreparation, preparationNeedsModel } = requireTranspiledTs('src/shared/preparation.ts')
 
 test('new collections default to AI with the selected chat model resolved at import', () => {
   assert.deepEqual(defaultPreparation(), {
     mode: 'ai', ocr: 'none', extractTopics: true, instructions: '', documentInstructions: {}
   })
+})
+
+test('plain-language search terms are off until a collection turns them on', () => {
+  assert.equal(defaultPreparation().plainLanguageTerms, undefined)
+  const basic = { ...defaultPreparation(), mode: 'basic', extractTopics: false }
+  assert.equal(preparationNeedsModel(basic), false)
+  assert.equal(preparationNeedsModel({ ...basic, plainLanguageTerms: true }), true)
+  assert.equal(preparationNeedsModel({ ...basic, plainLanguageTerms: false }), false)
 })
 
 test('changing one collection does not change defaults for the next', () => {

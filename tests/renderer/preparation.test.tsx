@@ -56,6 +56,23 @@ async function connect(user: ReturnType<typeof userEvent.setup>, role = 'chat') 
 }
 
 describe('library preparation choices', () => {
+  it('discloses cloud text processing when Basic Chunking requests plain-language terms', async () => {
+    fixture()
+    const confirm = vi.fn()
+    render(<Harness models={[cloud, { ...search, engine: 'ollama' }]} confirm={confirm} />)
+    const user = await open()
+    await choose(user)
+    const toggle = screen.getByRole('checkbox', { name: 'Plain-language search terms' })
+    expect(toggle).toHaveProperty('checked', false)
+    expect(screen.queryByText(/Your provider receives document text/)).toBeNull()
+    await user.click(toggle)
+    expect(screen.getByText(/Your provider receives document text/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Create library' }))
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      preparation: expect.objectContaining({ mode: 'basic', extractTopics: false, plainLanguageTerms: true, modelId: cloud.id })
+    }))
+  })
+
   it('offers one shared reconnect from search when Basic Chunking has no saved chat model', async () => {
     fixture()
     const offlineChat: LocalModel = { ...cloud, status: 'needsRuntime' }

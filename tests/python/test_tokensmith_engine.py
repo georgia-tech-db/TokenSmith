@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from python_engine import tokensmith_cleaning as cleaning
 from python_engine import tokensmith_engine as engine
@@ -478,6 +479,45 @@ class TokenSmithEngineUnitTests(unittest.TestCase):
         self.assertEqual(len(hybrid), 4)
         self.assertIn(10, [rowid for rowid, _score in hybrid])
         self.assertIn(11, [rowid for rowid, _score in hybrid])
+
+    def test_hybrid_reserves_four_semantic_candidates_without_expanding_the_pool(self):
+        # 28 dual hits leave four slots. Alternating the two lists loses semantic hits 3 and 4.
+        vectors = [(i, 1 - i / 100) for i in range(1, 33)]
+        keywords = [(i, 1.0) for i in [33, 34, 35, 36, *range(5, 33)]]
+        hits = engine.combine_search_hits("hybrid", vectors[::-1], keywords, 32)
+        self.assertEqual(len(hits), 32)
+        self.assertEqual(len(set(row for row, _ in hits)), 32)
+        self.assertTrue({1, 2, 3, 4}.issubset(row for row, _ in hits))
+        self.assertEqual(hits, sorted(hits, key=lambda hit: -hit[1]))
+        self.assertEqual(engine.combine_search_hits("hybrid", [], keywords, 4)[0][0], 33)
+        self.assertEqual(engine.combine_search_hits("hybrid", vectors, [], 4)[0][0], 1)
+
+    def test_hybrid_keeps_a_numeric_example_with_weak_keyword_overlap(self):
+        question = "What happens if I just write down the first time, and then write down how much the time went up each time?"
+        example = "The first value is the base. 1672531202 - 1672531200 = 2."
+        explanation = "Store the first timestamp in full, then store how much time elapsed between each pair."
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "book.tokensmith.md"
+            path.write_text("\n\n".join([
+                *(f'<!-- tokensmith:chunk id="k{i}" -->\nWrite the time of a disk operation {i}.' for i in range(32)),
+                *(f'<!-- tokensmith:chunk id="v{i}" -->\nUnrelated example {i}.' for i in range(8)),
+                f'<!-- tokensmith:chunk id="ch15.058" section="Delta encoding" -->\n{explanation}',
+                f'<!-- tokensmith:chunk id="ch15.059" section="Delta encoding" -->\n{example}',
+            ]), encoding="utf-8")
+            material = self.index_material_with_unit_embedder({"path": str(path), "userDataPath": root})["material"]
+            ids = {r["tokensmith_chunk_id"]: r["rowid"] for r in store.dump_index(root)["chunks"]}
+            # Reproduce the observed semantic ranks (example fourth, explanation tenth).
+            order = ["v0", "v1", "v2", "ch15.059", "v3", "v4", "v5", "v6", "v7", "ch15.058"]
+            hits = [(ids[key], 1 - i / 100) for i, key in enumerate(order)]
+            with patch.object(engine, "vector_search", return_value=hits):
+                response = self.search_library_with_unit_embedder({
+                    "query": question, "materials": [material], "limit": 4,
+                    "searchMode": "hybrid", "userDataPath": root,
+                })
+            sources = {source["chunkId"]: source["context"] for source in response["sources"]}
+            self.assertEqual(len(sources), 4)
+            self.assertIn("ch15.059", sources)
+            self.assertEqual(sources["ch15.059"], example)
 
     def test_combine_search_hits_preserves_keyword_rank_order(self):
         vector_hits = [(3, 0.9), (4, 0.8)]

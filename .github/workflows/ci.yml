@@ -46,6 +46,14 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Setup and library lifecycle regressions
         run: xvfb-run -a npm run test:setup:ui
+      - name: Query plan browser regression
+        run: |
+          ./node_modules/.bin/vite --config tests/ui/vite.config.mjs --host 127.0.0.1 --port 5196 --strictPort &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 \
+            --output /dev/null http://127.0.0.1:5196/tests/ui/query-plan.html
+          xvfb-run -a node tests/ui/query-plan-check.mjs
       - name: TypeScript unit and renderer tests with coverage
         run: npm run test:coverage:ts
       - name: Desktop recovery and onboarding with coverage

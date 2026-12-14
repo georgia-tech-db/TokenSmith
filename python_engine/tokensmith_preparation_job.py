@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from tokensmith_preparation import completion_client, digest, prepare_blocks, read_json, source_blocks, write_json
+    from tokensmith_preparation import completion_client, digest, plain_language_terms, prepare_blocks, read_json, source_blocks, write_json
     from tokensmith_ocr import read_pdf, shared_rapid_model_dir
 except ImportError:
-    from python_engine.tokensmith_preparation import completion_client, digest, prepare_blocks, read_json, source_blocks, write_json
+    from python_engine.tokensmith_preparation import completion_client, digest, plain_language_terms, prepare_blocks, read_json, source_blocks, write_json
     from python_engine.tokensmith_ocr import read_pdf, shared_rapid_model_dir
 
 
@@ -157,7 +157,9 @@ def index(payload: dict, engine: Any) -> dict:
                              'phase': phase, 'percent': percent, 'totalFiles': len(files), 'message': message, **extra})
 
     progress('parsing', 1, 'Reading documents')
-    complete = completion_client(model) if settings['mode'] == 'ai' or (settings.get('ocr') == 'gemma' and any(f.suffix.lower() == '.pdf' for f in files)) else None
+    wants_terms = settings.get('plainLanguageTerms') is True
+    needs_ocr_model = settings.get('ocr') == 'gemma' and any(f.suffix.lower() == '.pdf' for f in files)
+    complete = completion_client(model) if settings['mode'] == 'ai' or needs_ocr_model or wants_terms else None
     # Cache keys contain model identity and policy, never credentials.
     identity = {key: model.get(key) for key in ('engine', 'id', 'name', 'remoteModelName', 'baseUrl', 'ollamaModelName', 'ollamaBaseUrl', 'contextLength')}
     model_cache = directory / 'models' / digest(identity)
@@ -169,9 +171,20 @@ def index(payload: dict, engine: Any) -> dict:
             stage_clock = {'name': None, 'started': monotonic(), 'initial': 0}
             def document_progress(done, total, message, **stage):
                 stage.update(stage_timing(stage_clock, stage))
-                progress('chunking', 1 + round((file_index + done / max(total, 1)) / len(files) * 49),
+                fraction = done / max(total, 1)
+                if wants_terms:
+                    fraction = (fraction + int(stage.get('stage') == 'Search terms')) / 2
+                progress('chunking', 1 + round((file_index + fraction) / len(files) * 49),
                          f'{message}: {file_path.name}', processedFiles=file_index, **stage)
             document, chunks = prepare_document(file_path, material_id, payload, engine, complete, model_cache, document_progress)
+            if wants_terms:
+                def terms_progress(done, total):
+                    document_progress(done, total, 'Writing plain-language search terms',
+                                      stage='Search terms', stageCompleted=done, stageTotal=total)
+                written, skipped = plain_language_terms(chunks, complete, model_cache / 'terms', terms_progress)
+                if skipped:
+                    entry['warning'] = (f'Added search terms to {written} of {written + skipped} eligible passages. '
+                                        'Prepare again to retry the skipped passages.')
             entry.update(status='ready', pageCount=document.get('pageCount'), chunkCount=len(chunks),
                          chunksFile='documents/' + digest(str(file_path)) + '.json')
             write_json(directory / entry['chunksFile'], chunks)

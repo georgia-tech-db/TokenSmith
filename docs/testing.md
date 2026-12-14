@@ -86,9 +86,21 @@ Set `TOKENSMITH_BENCHMARK_REPORT_PATH` to save the combined JSON results locally
 
 ### Harder BuzzDB Questions
 
-The regular benchmark has 21 live hybrid-retrieval questions (10 conceptual,
-6 application/reasoning, and 5 regression questions), plus 18 mocked
-conversation-contract checks.
+The regular benchmark has 33 live hybrid-retrieval questions. BuzzDB contributes
+10 conceptual questions, 6 in everyday language, 6 application/reasoning
+questions and 5 regression cases. Six more questions cover other collections.
+There are also 18 mocked conversation-contract checks.
+
+The hybrid ranker gives keyword and semantic lists equal weight and keeps the
+first four semantic hits in the candidate pool. Final selection can use a second
+semantic hit in the same document, chapter and section to rank a worked example.
+The number of sources shown to the model stays the same.
+
+The Python tests reproduce a delta-encoding example with the worked calculation
+at semantic rank 4 and its explanation at rank 10. They check candidate retention,
+final selection, citation text and document boundaries. These ranks are fixed
+in the test. A different set of documents can change the semantic ranks.
+
 The six harder families cover buffer safety/WAL, 2Q traces, aggregate initialization
 bugs, column-page reads, aggregation trade-offs, and batching speedups. Each has
 three turns and four evaluator-only criteria per turn in
