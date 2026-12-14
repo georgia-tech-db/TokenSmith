@@ -2,6 +2,7 @@ import { ArrowLeft, ExternalLink, X } from 'lucide-react'
 import type { ChatSource } from '@shared/app-state'
 import type { SourcePaneState } from './answer-source-preview'
 import { MessageText } from './MessageText'
+import { SourceMatchLabels } from './SourceMatchLabels'
 import { SourceNavigation } from './SourceNavigation'
 import { sourceEntryKey } from './source-navigation'
 import './source-pane.css'
@@ -20,6 +21,7 @@ export function SourcePane({ state, open, error, loading, onMove, onClose, onDoc
     <div className="source-pane-location">
       <strong>{source.sectionHeader || source.documentTitle || source.title}</strong>
       <small>{[source.documentTitle || source.title, source.locator].filter(Boolean).join(' · ')}</small>
+      <SourceMatchLabels matchedBy={source.matchedBy} />
       <SourceNavigation navigation={{ index: state.index, count: state.sources.length,
         onPrevious: () => onMove(-1), onNext: () => onMove(1) }} />
       {state.question && <details><summary>Related question</summary><p>{state.question}</p></details>}

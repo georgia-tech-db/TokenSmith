@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpen, FileText } from 'lucide-react'
 import type { ChatSource } from '@shared/app-state'
 import type { PdfSourceThumbnail } from '@shared/engine'
+import { SourceMatchLabels } from './SourceMatchLabels'
 import { canOpenSource, cleanMaterialTitle, isMarkdownSource, isPdfSource } from './source-display'
 
 export const maxSourceTrayCards = 5
@@ -79,7 +80,10 @@ export function SourceTray({ error, sources, open = true, onOpenSource }: {
             {contextLabel && <small>{contextLabel}</small>}
             <span>{source.excerpt}</span>
           </span>
-          <span className="source-card-badges"><small className="source-page-label">{sourcePageLabel(source)}</small></span>
+          <span className="source-card-badges">
+            <SourceMatchLabels matchedBy={source.matchedBy} />
+            <small className="source-page-label">{sourcePageLabel(source)}</small>
+          </span>
         </button>
       })}
     </div>

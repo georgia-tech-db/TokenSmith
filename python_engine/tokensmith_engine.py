@@ -1942,17 +1942,24 @@ def search_library(payload: Dict[str, Any]) -> Dict[str, Any]:
         row["query_embedding_model"] = row_embedding_models.get(int(row["rowid"]))
     rows = expand_source_units(user_data_path, rows, active_ids, **scope_args)
     rows = select_source_rows(rows, query_tokens, keyword_terms, limit, semantic_ranks=semantic_ranks)
-    for row in rows:
-        row["retrieval_mode"] = search_mode
+    keyword_rowids = {rowid for rowid, _ in keyword_hits}
     source_query_tokens = sorted(set([*query_tokens, *keyword_terms]))
     strip_exercise_context = not query_asks_for_exercise(query_tokens)
-    sources = [
-        source_from_sqlite_chunk(row, source_query_tokens, strip_exercises=strip_exercise_context)
-        for row in rows
-    ]
-    for source in sources:
+    sources = []
+    for row in rows:
+        row["retrieval_mode"] = search_mode
+        source = source_from_sqlite_chunk(row, source_query_tokens, strip_exercises=strip_exercise_context)
+        # One displayed passage can join parts found by different searches.
+        rowids = row.get("source_rowids") or [row["rowid"]]
+        matched_by = []
+        if not keyword_rowids.isdisjoint(rowids):
+            matched_by.append("keyword")
+        if any(rowid in vector_hits_by_rowid for rowid in rowids):
+            matched_by.append("semantic")
+        source["matchedBy"] = matched_by
         source["queryTerms"] = source_query_tokens
         source["keywordTerms"] = list(keyword_terms)
+        sources.append(source)
     latency_spans.append(
         retrieval_latency_span(
             "Passage ranking",

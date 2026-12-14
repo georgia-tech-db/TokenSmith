@@ -180,6 +180,8 @@ export interface ChatSource {
   chunkSize?: number
   score?: number
   retrievalMode?: 'vector' | 'keyword' | 'hybrid' | 'starter'
+  // Searches that returned this passage, independent of the requested mode.
+  matchedBy?: ('keyword' | 'semantic')[]
   embeddingModel?: string
   chunkEmbeddingModel?: string
 }

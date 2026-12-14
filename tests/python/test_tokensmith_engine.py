@@ -492,6 +492,28 @@ class TokenSmithEngineUnitTests(unittest.TestCase):
         self.assertEqual(engine.combine_search_hits("hybrid", [], keywords, 4)[0][0], 33)
         self.assertEqual(engine.combine_search_hits("hybrid", vectors, [], 4)[0][0], 1)
 
+    def test_hybrid_reports_search_hits_per_passage_and_handles_unavailable_embeddings(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "book.tokensmith.md"
+            path.write_text("\n\n".join([
+                '<!-- tokensmith:chunk id="a" -->\nStore changes between timestamps.',
+                '<!-- tokensmith:chunk id="b" -->\nDelta encoding stores differences.',
+                '<!-- tokensmith:chunk id="c" -->\nDelta values can be negative.',
+            ]), encoding="utf-8")
+            material = self.index_material_with_unit_embedder({"path": str(path), "userDataPath": root})["material"]
+            ids = {r["tokensmith_chunk_id"]: r["rowid"] for r in store.dump_index(root)["chunks"]}
+
+            def matches():
+                response = self.search_library_with_unit_embedder({
+                    "query": "delta", "materials": [material], "searchMode": "hybrid", "userDataPath": root,
+                })
+                return {s["chunkId"]: s["matchedBy"] for s in response["sources"]}
+
+            with patch.object(engine, "vector_search", return_value=[(ids["a"], .9), (ids["b"], .8)]):
+                self.assertEqual(matches(), {"a": ["semantic"], "b": ["keyword", "semantic"], "c": ["keyword"]})
+            with patch.object(engine, "resolve_embedding_provider_for_key", return_value=(None, "unavailable")):
+                self.assertEqual(matches(), {"b": ["keyword"], "c": ["keyword"]})
+
     def test_hybrid_keeps_a_numeric_example_with_weak_keyword_overlap(self):
         question = "What happens if I just write down the first time, and then write down how much the time went up each time?"
         example = "The first value is the base. 1672531202 - 1672531200 = 2."
@@ -586,6 +608,7 @@ class TokenSmithEngineUnitTests(unittest.TestCase):
 
             self.assertGreaterEqual(len(search["sources"]), 1)
             self.assertEqual(search["sources"][0]["retrievalMode"], "vector")
+            self.assertEqual(search["sources"][0]["matchedBy"], ["semantic"])
             self.assertGreater(search["sources"][0]["score"], 0)
             self.assertEqual(search["sources"][0]["path"], str(note_path.resolve()))
             self.assertEqual(search["sources"][0]["documentTitle"], "database-note")
@@ -741,6 +764,7 @@ class TokenSmithEngineUnitTests(unittest.TestCase):
             self.assertGreaterEqual(len(search["sources"]), 1)
             self.assertIn("hashing", search["keywordTerms"])
             self.assertIn("hashing", search["sources"][0]["keywordTerms"])
+            self.assertEqual(search["sources"][0]["matchedBy"], ["keyword"])
             self.assertIn("hashing", search["sources"][0]["queryTerms"])
             self.assertEqual(
                 [span["stage"] for span in search["latencySpans"]],

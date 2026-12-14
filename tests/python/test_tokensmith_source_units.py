@@ -52,6 +52,19 @@ class SourceUnitTests(unittest.TestCase):
                 self.assertTrue(source['sourceUnitComplete'])
                 self.assertEqual(source['lineTo'], rows[-1]['line_to'])
 
+    def test_search_combines_matches_on_different_parts_of_one_passage(self):
+        with tempfile.TemporaryDirectory() as root:
+            material = self.index(root, 'parts', 'Opening\n' + 'Related explanation\n' * 170 + 'Conclusion\n')
+            rows = self.rows(root)
+            with patch.object(engine, 'resolve_embedding_provider_for_key', return_value=(lambda _: [1., 0.], None)), \
+                 patch.object(engine, 'vector_search', return_value=[(rows[1]['rowid'], .9)]), \
+                 patch.object(engine, 'keyword_search', return_value=[(rows[0]['rowid'], .8)]):
+                result = engine.search_library({'userDataPath': root, 'materials': [material],
+                                                'searchMode': 'hybrid', 'query': 'opening'})
+            self.assertEqual(len(result['sources']), 1)
+            self.assertEqual(result['sources'][0]['matchedBy'], ['keyword', 'semantic'])
+            self.assertNotIn('source_rowids', result['sources'][0])
+
     def test_starter_sources_expand_the_same_units_as_chat_search(self):
         with tempfile.TemporaryDirectory() as root:
             material = self.index(root, 'starter', 'Opening\n' + 'Related explanation\n' * 170 + 'Conclusion\n')
@@ -59,6 +72,7 @@ class SourceUnitTests(unittest.TestCase):
             self.assertEqual(len(result['sources']), 1)
             self.assertTrue(result['sources'][0]['sourceUnitComplete'])
             self.assertIn('Conclusion', result['sources'][0]['context'])
+            self.assertNotIn('matchedBy', result['sources'][0])
 
     def test_unit_identity_is_scoped_to_collection_and_document(self):
         with tempfile.TemporaryDirectory() as root:

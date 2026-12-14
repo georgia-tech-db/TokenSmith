@@ -1697,7 +1697,6 @@ select:not([multiple]):not([size]) {
 
 .source-media {
   display: block;
-  grid-row: 1 / span 2;
   min-width: 0;
 }
 
@@ -1732,8 +1731,7 @@ select:not([multiple]):not([size]) {
 }
 
 .source-page-label {
-  justify-self: end;
-  align-self: start;
+  margin-inline-start: auto;
   max-width: 100%;
   padding: 4px 7px;
   border: 1px solid rgb(0 0 0 / 8%);
@@ -1748,11 +1746,28 @@ select:not([multiple]):not([size]) {
   overflow-wrap: anywhere;
 }
 
+.source-card-badges,
+.source-match-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+
 .source-card-badges {
-  display: grid;
-  grid-column: 2;
-  justify-items: start;
-  gap: 6px;
+  grid-column: 1 / -1;
+}
+
+.source-match-labels > span {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--green-soft);
+  color: var(--green-strong);
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .source-tray-copy {

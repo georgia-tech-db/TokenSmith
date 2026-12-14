@@ -76,6 +76,7 @@ try {
   assert.notEqual(left[0].materialId, right[0].materialId)
   const both = await search('ancestor packets', [a.material, b.material], docs)
   assert.deepEqual(new Set(both.sources.map(s => s.materialId)), new Set([a.material.id, b.material.id]))
+  for (const source of both.sources) assert.deepEqual(source.matchedBy, ['keyword', 'semantic'])
   assert.ok(both.retrievalChildren.some(span => span.stage === 'Query encoding'))
   assert.ok(both.retrievalChildren.every(span => Number.isFinite(span.durationMs) && span.durationMs >= 0))
   assert.deepEqual(new Set((await search('ancestor', [a.material], left)).sources.map(s => s.materialId)), new Set([a.material.id]))
