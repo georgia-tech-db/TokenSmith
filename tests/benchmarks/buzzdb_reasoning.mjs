@@ -288,12 +288,14 @@ export async function runBuzzdbReasoningBenchmark({ graded = false } = {}) {
       const detail = {}
       try {
         stage = 'rewrite'
+        const collectionId = input.collectionId ?? '1'
         const prepared = await prepareRewrittenStudyChat({ ...base, ...input,
-          materials: [{ id: input.collectionId ?? '1', status: 'ready', isActive: true }] }, {
+          materials: [{ id: collectionId, status: 'ready', isActive: true,
+            collectionTitle: collectionId === '1' ? 'BuzzDBBook' : undefined }] }, {
           resolve: resolveOllamaChatQuestion,
           search: async query => {
             stage = 'retrieval'
-            const result = await worker.call({ command: 'search', query, limit, collectionId: input.collectionId ?? '1' })
+            const result = await worker.call({ command: 'search', query, limit, collectionId })
             detail.changedSources = 0
             if (metadata.condition === 'retrieval-front-back-swapped') {
               detail.originalRetrieval = structuredClone(result)

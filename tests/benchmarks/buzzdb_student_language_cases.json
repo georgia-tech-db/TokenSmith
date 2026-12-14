@@ -1,0 +1,125 @@
+[
+  {
+    "id": "tagged_values.casual_a",
+    "question": "If a saved value is just a bunch of bytes, how can the database tell whether it is a number or a name and where that value ends?",
+    "referenceAnswer": "A type tag tells the database how to interpret a field. A stored length tells it where the bytes end, even for a variable-length name.",
+    "evidenceGroups": [
+      {"id": "type", "chunkIds": ["ch02.026", "ch02.029"]},
+      {"id": "length", "chunkIds": ["ch02.028", "ch02.029"]}
+    ],
+    "criteria": [
+      "A type tag tells the engine how to interpret the bytes.",
+      "A byte length identifies the size, particularly for variable-length strings."
+    ]
+  },
+  {
+    "id": "page_io.casual_a",
+    "question": "I only asked for one record. Why does the database bring in a whole block of nearby records from the drive?",
+    "referenceAnswer": "Reading a whole page spreads the cost of a disk access over nearby records. Later requests can reuse the page in memory.",
+    "evidenceGroups": [
+      {"id": "block-io", "chunkIds": ["ch02.055", "ch02.057"]}
+    ],
+    "criteria": [
+      "Disk access has substantial fixed latency and hardware/OS transfer blocks.",
+      "A page amortizes that cost across nearby records and can serve later accesses from memory."
+    ]
+  },
+  {
+    "id": "page_capacity.casual_f",
+    "question": "If the beginning of the page is set aside for tracking information, how does that change how many records can actually fit?",
+    "referenceAnswer": "The header leaves less space for records. Subtract the header size from the page size, divide by the size of a fixed-length record, and round down to count complete records.",
+    "evidenceGroups": [
+      {"id": "page-header", "chunkIds": ["ch02.066", "ch02.070"]}
+    ],
+    "criteria": [
+      "Page and/or tuple metadata consume space unavailable to record payload.",
+      "Only complete records fit, so a leftover fragment smaller than a record is unusable."
+    ]
+  },
+  {
+    "id": "deleted_hash_slot.casual_a",
+    "question": "After deleting one entry from my lookup table, a different entry suddenly cannot be found. Why can leaving a special deleted mark fix that?",
+    "referenceAnswer": "A lookup stops at an empty slot. A deleted marker lets the search continue to a colliding key farther along the probe sequence, while leaving the slot available for reuse.",
+    "evidenceGroups": [
+      {"id": "probe-chain", "chunkIds": ["ch08.037", "ch08.036"]},
+      {"id": "tombstone", "chunkIds": ["ch08.038", "ch08.040"]}
+    ],
+    "criteria": [
+      "An empty slot terminates lookup and can break the probe chain to a later colliding key.",
+      "A tombstone makes lookup continue while allowing insertion to reuse the slot."
+    ]
+  },
+  {
+    "id": "hash_ranges.casual_a",
+    "question": "The lookup table is quick when I know one exact number. Why is asking for all numbers between two limits much harder?",
+    "referenceAnswer": "Hashing can scatter nearby keys across the table. An exact lookup can go straight to a bucket, while a range query may need to check every bucket.",
+    "evidenceGroups": [
+      {"id": "key-order", "chunkIds": ["ch08.054", "ch08.055", "ch08.056", "ch08.057", "ch08.058"]}
+    ],
+    "criteria": [
+      "Hashing does not preserve key order, so nearby values need not occupy nearby buckets.",
+      "A range generally requires scanning many buckets. An ordered index is more suitable."
+    ]
+  },
+  {
+    "id": "pull_direction.casual_b",
+    "question": "When the query asks for one answer, why can that request travel down several layers before a record comes back up?",
+    "referenceAnswer": "The executor asks the root for a row. Each operator asks its children for input, and qualifying rows travel back up. A filter may need to request several rows to find a match.",
+    "evidenceGroups": [
+      {"id": "requests", "chunkIds": ["ch11.027"]},
+      {"id": "results", "chunkIds": ["ch11.028"]}
+    ],
+    "criteria": [
+      "The executor calls next on the root, which recursively requests input from children.",
+      "Rows move upward through the operators. A filter can request more than one row before returning."
+    ]
+  },
+  {
+    "id": "sort_blocking.casual_a",
+    "question": "A filter can give me a matching row right away. Why can a step that puts all rows in order have to wait before giving me even the first one?",
+    "referenceAnswer": "A filter can test each row as it arrives. A sort usually has to inspect every row first because the last input might come first in sorted order.",
+    "evidenceGroups": [
+      {"id": "sort-order", "chunkIds": ["ch11.088", "ch11.033"]}
+    ],
+    "criteria": [
+      "A filter can output each qualifying tuple independently.",
+      "A general sort must inspect all input to know global order/minimum, buffering or spilling before emitting sorted output."
+    ]
+  },
+  {
+    "id": "column_writes.casual_a",
+    "question": "Why might storing every attribute separately be great for reports but awkward when I add one new customer with many attributes?",
+    "referenceAnswer": "A report can read just the columns it uses. Adding a customer requires updating each relevant column file, so one insert can mean many writes.",
+    "evidenceGroups": [
+      {"id": "writes", "chunkIds": ["ch15.048"]}
+    ],
+    "criteria": [
+      "One inserted row needs a value appended to every relevant column file.",
+      "One logical write becomes many physical writes, which is unfavorable for frequent small transactional inserts."
+    ]
+  },
+  {
+    "id": "timestamp_deltas.casual_e",
+    "question": "What happens if I just write down the first time, and then write down how much the time went up each time?",
+    "referenceAnswer": "Save the first timestamp and the difference between each pair of consecutive readings. Adding the gaps back in order reconstructs the times. Small gaps can take fewer bits to store.",
+    "evidenceGroups": [
+      {"id": "deltas", "chunkIds": ["ch15.058", "ch15.059", "ch15.061"]}
+    ],
+    "criteria": [
+      "Store the first/base timestamp and differences between successive timestamps.",
+      "Recover the times by adding the gaps in order. Small differences can take fewer bits to store."
+    ]
+  },
+  {
+    "id": "batch_processing.casual_a",
+    "question": "Why can asking a query step for a thousand values at once be faster than asking a thousand times for one value?",
+    "referenceAnswer": "A batch spreads the cost of a function call across many values. Processing contiguous values in a loop can also improve cache use and enable vector instructions.",
+    "evidenceGroups": [
+      {"id": "batches", "chunkIds": ["ch15.081"]}
+    ],
+    "criteria": [
+      "A batch amortizes function/dispatch overhead across many values.",
+      "Tight loops over contiguous arrays improve instruction/data locality and can enable SIMD."
+    ]
+  }
+]

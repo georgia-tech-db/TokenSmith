@@ -144,6 +144,13 @@ queries and grading criteria are never supplied to it. Inspect the saved queries
 answers, evidence, and per-case rubrics. No automatic answer-quality score is
 claimed, and the default 18-turn live suite remains unchanged.
 
+For the **10 student-language questions**, use the same command with
+`TOKENSMITH_BENCHMARK_CASES_PATH=tests/benchmarks/buzzdb_student_language_cases.json`.
+Each question starts a fresh chat with BuzzDBBook selected. Check whether the model
+asked for clarification, which passages the search returned, and whether the answer
+uses those passages. The six plain-language checks in the standard retrieval suite
+run separately.
+
 For a local experiment on another Ollama version, explicitly set
 `TOKENSMITH_BENCHMARK_OLLAMA_VERSION` to that installed version and use a book cache
 created with the same version. Model digest and cache validation still apply.
