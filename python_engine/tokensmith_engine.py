@@ -1567,8 +1567,7 @@ def no_enabled_materials_reason(user_data_path: str) -> str:
 SEARCH_MODES = ("vector", "keyword", "hybrid")
 DEFAULT_SEARCH_MODE = "hybrid"
 RRF_RANK_CONSTANT = 60.0
-HYBRID_KEYWORD_WEIGHT = 1.5
-HYBRID_VECTOR_WEIGHT = 1.0
+HYBRID_SEMANTIC_RESERVE = 4
 EXERCISE_QUERY_TERMS = {
     "check",
     "exercise",
@@ -1650,13 +1649,22 @@ def combine_search_hits(
     if mode == "keyword":
         return keyword_ranked[:limit]
 
-    return reciprocal_rank_fusion(
-        [
-            (HYBRID_KEYWORD_WEIGHT, [rowid for rowid, _score in keyword_ranked]),
-            (HYBRID_VECTOR_WEIGHT, [rowid for rowid, _score in vector_ranked]),
-        ],
-        limit,
+    vector_ids = [rowid for rowid, _ in vector_ranked]
+    keyword_ids = [rowid for rowid, _ in keyword_ranked]
+    # Use equal weights here. Final selection already rewards lexical overlap.
+    fused = reciprocal_rank_fusion(
+        [(1.0, keyword_ids), (1.0, vector_ids)], len(keyword_ids) + len(vector_ids)
     )
+    # Dual matches can still crowd out a high semantic hit. Reserve room
+    # inside the candidate budget, preserving fusion order and scores.
+    included = set(vector_ids[:min(HYBRID_SEMANTIC_RESERVE, limit // 2)])
+    if not included or len(fused) <= limit:
+        return fused[:limit]
+    for rowid, _ in fused:
+        if len(included) >= limit:
+            break
+        included.add(rowid)
+    return [hit for hit in fused if hit[0] in included]
 
 
 def strip_embedded_exercise_text(text: str) -> str:
@@ -1681,12 +1689,6 @@ def source_row_query_matches(row: Dict[str, Any], terms: Sequence[str], *, strip
     return sum(1 for term in terms if term in tokens)
 
 
-def source_row_query_coverage(row: Dict[str, Any], terms: Sequence[str], *, strip_exercises: bool = False) -> float:
-    if not terms:
-        return 0.0
-    return source_row_query_matches(row, terms, strip_exercises=strip_exercises) / float(len(terms))
-
-
 def source_row_is_exercise(row: Dict[str, Any]) -> bool:
     chunk_kind = str(row.get("chunk_kind") or "").casefold()
     section = str(row.get("section_header") or "").casefold()
@@ -1704,11 +1706,40 @@ def query_asks_for_exercise(query_terms: Sequence[str]) -> bool:
     return any(term in EXERCISE_QUERY_TERMS for term in query_terms)
 
 
+def semantic_section_support(
+    rows: Sequence[Dict[str, Any]],
+    semantic_ranks: Dict[int, int],
+    matches: Sequence[int],
+) -> Dict[int, Tuple[int, int]]:
+    """Return the semantic rank and strongest term count for one hit per corroborated section."""
+    sections: Dict[tuple, List[Tuple[int, int]]] = {}
+    for index, row in enumerate(rows):
+        heading = (row.get("section_header") or "").strip()
+        material, document = row.get("material_id"), row.get("document_id")
+        if not heading or not material or document is None or row.get("unit_complete") is False:
+            continue
+        ids = row.get("source_rowids") or [row["rowid"]]
+        rank = min((semantic_ranks[i] for i in ids if i in semantic_ranks), default=None)
+        if rank is None or source_row_is_exercise(row):
+            continue
+        key = (material, document, row.get("tokensmith_chapter"), heading)
+        sections.setdefault(key, []).append((rank, index))
+
+    support = {}
+    for hits in sections.values():
+        rank, best = min(hits)
+        if len(hits) >= 2 and rank <= HYBRID_SEMANTIC_RESERVE:
+            support[best] = (rank, max(matches[index] for _, index in hits))
+    return support
+
+
 def select_source_rows(
     rows: Sequence[Dict[str, Any]],
     query_terms: Sequence[str],
     keyword_terms: Sequence[str],
     limit: int,
+    *,
+    semantic_ranks: Optional[Dict[int, int]] = None,
 ) -> List[Dict[str, Any]]:
     if limit <= 0:
         return []
@@ -1718,11 +1749,17 @@ def select_source_rows(
     scored_rows: List[Tuple[float, int, Dict[str, Any]]] = []
     total_rows = max(1, len(rows))
 
+    matches = [
+        source_row_query_matches(row, useful_terms, strip_exercises=not exercise_requested)
+        for row in rows
+    ]
+    # A numeric example and its explanation may share very few words. Use
+    # section evidence for ranking only. Each source keeps its own text.
+    support = semantic_section_support(rows, semantic_ranks, matches) if semantic_ranks else {}
     for index, row in enumerate(rows):
-        strip_exercises = not exercise_requested
-        coverage = source_row_query_coverage(row, useful_terms, strip_exercises=strip_exercises)
-        match_count = source_row_query_matches(row, useful_terms, strip_exercises=strip_exercises)
-        rank_score = 1.0 - (index / float(total_rows))
+        rank, match_count = support.get(index, (index + 1, matches[index]))
+        rank_score = 1.0 - min(index, rank - 1) / total_rows
+        coverage = match_count / len(useful_terms) if useful_terms else 0.0
         exercise_penalty = 0.0 if exercise_requested or not source_row_is_exercise(row) else 2.5
         adjusted_score = rank_score + coverage * 1.5 + min(match_count, 4) * 0.15 - exercise_penalty
         scored_rows.append((adjusted_score, index, row))
@@ -1879,6 +1916,11 @@ def search_library(payload: Dict[str, Any]) -> Dict[str, Any]:
     fusion_started_at = time.time() * 1000.0
     fusion_started = time.perf_counter()
     ranked = combine_search_hits(search_mode, vector_hits, keyword_hits, ranked_limit)
+    semantic_ranks = {}
+    if search_mode == "hybrid" and keyword_hits:
+        semantic_ranks = {
+            rowid: rank for rank, (rowid, _) in enumerate(sorted(vector_hits, key=lambda hit: -hit[1]), 1)
+        }
 
     log_event(
         "search_results_ranked",
@@ -1899,7 +1941,7 @@ def search_library(payload: Dict[str, Any]) -> Dict[str, Any]:
     for row in rows:
         row["query_embedding_model"] = row_embedding_models.get(int(row["rowid"]))
     rows = expand_source_units(user_data_path, rows, active_ids, **scope_args)
-    rows = select_source_rows(rows, query_tokens, keyword_terms, limit)
+    rows = select_source_rows(rows, query_tokens, keyword_terms, limit, semantic_ranks=semantic_ranks)
     for row in rows:
         row["retrieval_mode"] = search_mode
     source_query_tokens = sorted(set([*query_tokens, *keyword_terms]))

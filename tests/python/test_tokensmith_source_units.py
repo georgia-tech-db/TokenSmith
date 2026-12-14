@@ -47,6 +47,7 @@ class SourceUnitTests(unittest.TestCase):
                 self.assertTrue(result[0]['unit_complete'])
                 self.assertEqual(result[0]['query_embedding_model'], 'live-query-model')
                 self.assertEqual(len(result[0]['source_chunk_ids']), len(rows))
+                self.assertEqual(result[0]['source_rowids'], [r['rowid'] for r in rows])
                 source = engine.source_from_sqlite_chunk(result[0], ['normalization'])
                 self.assertTrue(source['sourceUnitComplete'])
                 self.assertEqual(source['lineTo'], rows[-1]['line_to'])
@@ -87,6 +88,21 @@ class SourceUnitTests(unittest.TestCase):
         rows.append({'rowid': 4, 'section_header': 'Other', 'text': 'unrelated'})
         selected = engine.select_source_rows(rows, ['derived', 'evidence'], ['derived'], 3)
         self.assertEqual([r['rowid'] for r in selected], [1, 2, 3])
+
+    def test_only_distinct_semantic_hits_in_the_same_section_can_support_an_example(self):
+        example = {'rowid': 1, 'source_rowids': [1, 2], 'material_id': 'a', 'document_id': 1,
+                   'tokensmith_chapter': '1', 'section_header': 'Examples', 'text': '100, 102, 103'}
+        explanation = {**example, 'rowid': 3, 'source_rowids': [3], 'text': 'Store changes in time.'}
+        ranks = {2: 4, 3: 10}
+        support = engine.semantic_section_support
+        self.assertEqual(support([example, explanation], ranks, [0, 2]), {0: (4, 2)})
+        self.assertFalse(support([example, explanation], {2: 4}, [0, 2]))
+        self.assertFalse(support([example, explanation], {2: 5, 3: 10}, [0, 2]))
+        for field, value in [('material_id', 'b'), ('document_id', 2), ('tokensmith_chapter', '2'),
+                             ('section_header', 'Other'), ('section_header', None), ('chunk_kind', 'exercise'),
+                             ('unit_complete', False)]:
+            with self.subTest(field=field, value=value):
+                self.assertFalse(support([example, {**explanation, field: value}], ranks, [0, 2]))
 
     def test_legacy_rows_survive_migration_without_invented_parent_links(self):
         with tempfile.TemporaryDirectory() as root:
