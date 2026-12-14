@@ -26,10 +26,18 @@ const tokenSmithBridge: TokenSmithBridge = {
     ipcRenderer.invoke('engine:resolve-question', request) as Promise<
       Awaited<ReturnType<TokenSmithBridge['resolveChatQuestion']>>
     >,
-  reviewAnswer: (request) =>
-    ipcRenderer.invoke('engine:review-answer', request) as Promise<
-      Awaited<ReturnType<TokenSmithBridge['reviewAnswer']>>
-    >,
+  reviewAnswer: async (request, onProgress) => {
+    const listen = Boolean(request.requestId && onProgress)
+    const listener = (_event: IpcRendererEvent, id: string, label: string) => {
+      if (id === request.requestId) onProgress?.(label)
+    }
+    if (listen) ipcRenderer.on('engine:review-progress', listener)
+    try {
+      return await ipcRenderer.invoke('engine:review-answer', request, listen)
+    } finally {
+      if (listen) ipcRenderer.off('engine:review-progress', listener)
+    }
+  },
   sendChatMessage: async (request, onAnswer, onAnswerDelta) => {
     const listener = (_event: IpcRendererEvent, requestId: string, answer: Parameters<NonNullable<typeof onAnswer>>[0], hasFollowUps: boolean) => {
       if (requestId === request.requestId) onAnswer?.(answer, hasFollowUps)

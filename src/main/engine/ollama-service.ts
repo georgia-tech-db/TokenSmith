@@ -15,7 +15,7 @@ import type {
   EngineQuestionSuggestionResponse
 } from '../../shared/engine'
 import type { EngineAnswerReviewRequest, EngineAnswerReviewResponse, EngineQuestionRewriteRequest, QuestionRewrite } from '../../shared/engine'
-import { answerConfidenceMessages, answerConfidenceSchema, answerReviewMessages, answerReviewSchema, answerSentences, claimCheckMessages,
+import { answerConfidenceMessages, answerConfidenceSchema, answerReviewMessages, answerReviewSchema, answerSentences, reviewStatementProgress, claimCheckMessages,
   claimSplitMessages, claimSplitOutputTokens, claimSplitSchema, closestExcerpts, combinedSupportScore, confidenceOutputTokens,
   firstTokenNoProbability, notSupportedProbabilities, parseAnswerReview, parseClaimSplit, passageWindows, reviewOutputTokens,
   sentenceMaxProbabilities, unfamiliarShare, windowCheckMessages, withConfidence, type TokenLogprob } from './answer-review'
@@ -1123,21 +1123,25 @@ export async function resolveOllamaChatQuestion(request: EngineQuestionRewriteRe
   }
 }
 
-export async function reviewOllamaAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal): Promise<EngineAnswerReviewResponse> {
+export async function reviewOllamaAnswer(request: EngineAnswerReviewRequest, signal?: AbortSignal,
+  onProgress?: (label: string) => void): Promise<EngineAnswerReviewResponse> {
   assertOllamaModel(request.model)
   const started = performance.now()
   const baseUrl = request.model.ollamaBaseUrl || defaultOllamaBaseUrl
   const runtime = await requestWithOllamaRuntimeContext(request, baseUrl, request.model.ollamaModelName)
   const messages = answerReviewMessages(runtime)
+  const count = answerSentences(request.answer).length
   const text = await runOllamaChatCompletion(baseUrl, request.model.ollamaModelName, messages, runtime.modelSettings, {
     maxTokens: reviewOutputTokens(runtime), temperature: 0, signal,
-    format: answerReviewSchema(answerSentences(request.answer).length, request.sources.length)
+    format: answerReviewSchema(count, request.sources.length),
+    onAnswerDelta: onProgress && reviewStatementProgress(count, onProgress)
   })
   try {
     const parsed = parseAnswerReview(text, request.answer, request.sources)
+    onProgress?.('Scoring source support')
     const probabilities = await ollamaNotSupportedProbabilities(runtime, baseUrl, request.model.ollamaModelName, signal)
     const combined = probabilities && combinedConfidenceModel(request.model.ollamaModelName)
-      ? await ollamaCombinedSupportScores(runtime, baseUrl, request.model.ollamaModelName, probabilities, signal) : undefined
+      ? await ollamaCombinedSupportScores(runtime, baseUrl, request.model.ollamaModelName, probabilities, signal, onProgress) : undefined
     // withConfidence stores 1 - p; the combined score is already a support score.
     const review = withConfidence(parsed, combined ? combined.map((score) => 1 - score) : probabilities)
     const totalMs = Math.round(performance.now() - started)
@@ -1194,7 +1198,8 @@ async function ollamaEmbed(baseUrl: string, input: string[], signal?: AbortSigna
 // familiarity share, combined with the one-call P(no). Any failure falls back to
 // the one-call score, and the log records why.
 async function ollamaCombinedSupportScores(
-  request: EngineAnswerReviewRequest, baseUrl: string, modelName: string, lpBatch: number[], signal?: AbortSignal
+  request: EngineAnswerReviewRequest, baseUrl: string, modelName: string, lpBatch: number[], signal?: AbortSignal,
+  onProgress?: (label: string) => void
 ): Promise<number[] | undefined> {
   const sentences = answerSentences(request.answer)
   try {
@@ -1216,6 +1221,7 @@ async function ollamaCombinedSupportScores(
     const excerpts = closestExcerpts(windows, windowVectors, sentenceVectors, 3)
     const windowScores: number[] = []
     for (const [index, sentence] of sentences.entries()) {
+      onProgress?.(`Checking evidence ${index + 1} of ${sentences.length}`)
       const payload = await requestOllamaChatCompletion(baseUrl, modelName, windowCheckMessages(excerpts[index], sentence.text), request.modelSettings, {
         maxTokens: 1, temperature: 0, topLogprobs: 10, signal
       })

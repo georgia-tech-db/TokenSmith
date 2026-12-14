@@ -28,7 +28,7 @@ import { useGenerationProgress, type GenerationProgressApi } from './hooks/useGe
 import type { GenerationKind } from '@shared/generation-estimate'
 import { preparationNeedsModel, preparationGenerator, preparationSearchModel, defaultPreparation, type IndexMaterialOptions } from '../../shared/preparation'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, FormEvent, ReactNode } from 'react'
+import type { CSSProperties, Dispatch, FormEvent, ReactNode, SetStateAction } from 'react'
 import { MessageText } from './MessageText'
 import { MessageAvatar } from './MessageAvatar'
 import { MessageComposer } from './MessageComposer'
@@ -1166,7 +1166,10 @@ function modelMatchesDownload(model: LocalModel, progress: ModelDownloadProgress
   )
 }
 
+type PendingReview = { answerId: string; view: AnswerView; requestId: string }
+
 export function App() {
+  const [reviewPending, setReviewPending] = useState<PendingReview | null>(null)
   const generation = useGenerationProgress()
   const [appState, setAppState] = useState<AppStateSnapshot>(() => createDefaultAppState())
   const folderPreparation = useDocumentFolderPreparation({ models: appState.models,
@@ -2348,6 +2351,7 @@ export function App() {
             selectedModel={selectedModel}
             settings={appState.settings}
             onChatStateChange={updateChatState}
+            reviewPending={reviewPending} setReviewPending={setReviewPending}
             onDismissSetupCard={() => setChatSetupCardDismissed(true)}
             onAddDocumentFolder={addDocumentFolder}
             onInstallOllamaChatModel={installOllamaChatModel}
@@ -2479,6 +2483,8 @@ function ChatScreen({
   selectedModel,
   settings,
   onChatStateChange,
+  reviewPending,
+  setReviewPending,
   onDismissSetupCard,
   onAddDocumentFolder,
   onInstallOllamaChatModel,
@@ -2516,6 +2522,8 @@ function ChatScreen({
   onConnectCloud: (model?: LocalModel) => void
   onManageModels: () => void
   onExplanationDepthChange: (depth: ExplanationDepth) => void
+  reviewPending: PendingReview | null
+  setReviewPending: Dispatch<SetStateAction<PendingReview | null>>
   onChatStateChange: (
     updater: (current: Pick<AppStateSnapshot, 'activeConversationId' | 'conversations'>) => Pick<
       AppStateSnapshot,
@@ -2561,7 +2569,6 @@ function ChatScreen({
   const [pendingExplanationId, setPendingExplanationId] = useState<string | null>(null)
   const [explanationError, setExplanationError] = useState<{ answerId: string; text: string; view: AnswerView } | null>(null)
   const explanationInFlightRef = useRef(false)
-  const [reviewPending, setReviewPending] = useState<{ answerId: string; view: AnswerView; requestId: string } | null>(null)
   const [reviewError, setReviewError] = useState<{ answerId: string; view: AnswerView; text: string } | null>(null)
   const [pendingSources, setPendingSources] = useState<ChatSource[]>([])
   const [modelPickerRequest, openModelPicker] = useState(0)
@@ -3768,10 +3775,22 @@ function ChatScreen({
     const view = displayedAnswerView(answer)
     const targetConversationId = activeConversation.id
     const requestId = createId('review')
+    let stopped = false
+    progress.begin({
+      id: requestId, kind: 'verify', label: 'Verifying', conversationId: targetConversationId,
+      model: choice.model, settings: request.modelSettings, inputChars: request.answer.length,
+      onStop: () => {
+        stopped = true
+        progress.cancel(requestId)
+        setReviewPending(current => current?.requestId === requestId ? null : current)
+        void window.tokensmith?.cancelChatRequest(requestId).catch(() => {})
+      }
+    })
     setReviewPending({ answerId, view, requestId })
     setReviewError(null)
     try {
-      const reply = await window.tokensmith.reviewAnswer({ ...request, requestId })
+      const reply = await window.tokensmith.reviewAnswer({ ...request, requestId }, label => progress.stage(requestId, label))
+      if (stopped) return
       const review: AnswerReview = { ...reply, sources: request.sources, modelId: choice.model.id,
         sameModel: choice.sameModel, createdAt: new Date().toISOString() }
       onChatStateChange(current => ({ ...current, conversations: current.conversations.map(conversation =>
@@ -3779,17 +3798,15 @@ function ChatScreen({
           message.id === answerId ? { ...message, answerReviews: { ...message.answerReviews, [view]: review } } : message
         ) } : conversation
       ) }))
+      progress.finish(requestId, 'Verification complete')
     } catch (error) {
-      if (!(error instanceof Error && /abort/i.test(error.name + error.message))) {
+      progress.cancel(requestId)
+      if (!stopped && !(error instanceof Error && /abort/i.test(error.name + error.message))) {
         setReviewError({ answerId, view, text: readableErrorMessage(error, 'Could not verify this answer. The answer is unchanged.') })
       }
     } finally {
       setReviewPending(current => current?.requestId === requestId ? null : current)
     }
-  }
-
-  function cancelVerifyAnswer() {
-    if (reviewPending) void window.tokensmith?.cancelChatRequest?.(reviewPending.requestId).catch(() => {})
   }
 
   async function submitPrompt(rawPrompt: string, editMessageId?: string, passage?: ChatSelectedPassage) {
@@ -4109,7 +4126,6 @@ function ChatScreen({
                         disabledReason: choice.unavailableReason ?? (reviewPending ? 'Another answer is being verified.'
                           : (pendingConversationId || editingQuestionId) ? 'Finish the current chat action first.' : undefined),
                         pending, error,
-                        onCancel: cancelVerifyAnswer,
                         onOpenSource: (source: ChatSource, sources: ChatSource[]) => openReviewSource(message, source, sources)
                       }
                     })()}

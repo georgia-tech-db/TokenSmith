@@ -162,6 +162,29 @@ export function answerReviewMessages(request: EngineAnswerReviewRequest): StudyC
   }, reviewOutputTokens(request))
 }
 
+// The local review schema emits one verdict object per statement, in order.
+// Only a complete entry in the sentences array advances the counter.
+export function reviewStatementProgress(total: number, publish: (label: string) => void) {
+  let text = ''
+  let completed = 0
+  publish(`Verifying statement 1 of ${total}`)
+  return (delta: string) => {
+    const start = text.length
+    text += delta
+    for (let end = text.indexOf('}', start); end >= 0 && completed < total; end = text.indexOf('}', end + 1)) {
+      // Closing the outer array and object succeeds only at a JSON element boundary.
+      let prefix
+      try { prefix = JSON.parse(text.slice(0, end + 1) + ']}') } catch { continue }
+      const entries = prefix?.sentences
+      if (!Array.isArray(entries) || entries.length !== completed + 1) continue
+      const entry = entries[completed]
+      if (entry?.id !== completed + 1 || !modelVerdicts.includes(entry.verdict)) continue
+      completed++
+      if (completed < total) publish(`Verifying statement ${completed + 1} of ${total}`)
+    }
+  }
+}
+
 function jsonObjectText(text: string): string {
   const unfenced = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
   const start = unfenced.indexOf('{')

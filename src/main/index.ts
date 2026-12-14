@@ -585,13 +585,15 @@ app.whenReady().then(async () => {
     }, controller.signal, () => resolveChatQuestion(request, controller.signal)) }
     finally { if (chatRequests.get(key) === controller) chatRequests.delete(key) }
   })
-  ipcMain.handle('engine:review-answer', async (event, request: EngineAnswerReviewRequest) => {
+  ipcMain.handle('engine:review-answer', async (event, request: EngineAnswerReviewRequest, listen?: boolean) => {
     const key = `${event.sender.id}:${request.requestId}`
     const controller = new AbortController()
     if (request.requestId) chatRequests.set(key, controller)
     try { return await withModelLoadingProgress(request.requestId, progress => {
       if (!event.sender.isDestroyed()) event.sender.send('engine:model-loading', progress)
-    }, controller.signal, () => reviewAnswer(request, controller.signal)) }
+    }, controller.signal, () => reviewAnswer(request, controller.signal, listen && request.requestId ? label => {
+      if (!controller.signal.aborted && !event.sender.isDestroyed()) event.sender.send('engine:review-progress', request.requestId, label)
+    } : undefined)) }
     finally { if (chatRequests.get(key) === controller) chatRequests.delete(key) }
   })
   ipcMain.handle('engine:cancel-chat', (event, requestId: string) => {

@@ -69,7 +69,7 @@ export interface TokenSmithBridge {
     onAnswerDelta?: (text: string) => void) => Promise<EngineChatResponse>
   cancelChatRequest: (requestId: string) => Promise<void>
   resolveChatQuestion: (request: EngineQuestionRewriteRequest) => Promise<QuestionRewrite>
-  reviewAnswer: (request: EngineAnswerReviewRequest) => Promise<EngineAnswerReviewResponse>
+  reviewAnswer: (request: EngineAnswerReviewRequest, onProgress?: (label: string) => void) => Promise<EngineAnswerReviewResponse>
   suggestChatQuestions: (requestId: string, request: EngineQuestionSuggestionRequest) => Promise<EngineQuestionSuggestionResponse>
   cancelChatQuestionSuggestions: (requestId: string) => Promise<void>
   starterSources: (materials: CourseMaterial[], limit?: number, documents?: StudyDocumentRef[]) => Promise<ChatSource[]>
