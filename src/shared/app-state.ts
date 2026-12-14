@@ -258,6 +258,7 @@ export interface ChatMessage {
     selectedPassage?: ChatSelectedPassage
     answerPrompt?: string
     retrievalQuery?: string
+    calculator?: boolean
     conversationContextMode?: 'standalone' | 'contextual'
     referenceExchange?: { question: string; answer: string }
     modelSettings?: ModelRuntimeSettings

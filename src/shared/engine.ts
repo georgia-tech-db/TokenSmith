@@ -29,7 +29,7 @@ export interface EngineQuestionRewriteRequest {
 }
 
 export type QuestionRewrite =
-  | { mode: ConversationContextMode; query: string; clarification: ''; reasoning: boolean }
+  | { mode: ConversationContextMode; query: string; clarification: ''; reasoning: boolean; calculator?: boolean }
   | { mode: 'clarify'; query: ''; clarification: string; reasoning: false }
 
 export interface EngineInfo {
@@ -48,6 +48,7 @@ export interface EngineChatRequest {
   answerPrompt?: string
   retrievalQuery?: string
   conversationContextMode?: ConversationContextMode
+  calculator?: boolean
   reasoning?: boolean
   referenceExchange?: ChatReferenceExchange
   answerToSimplify?: string

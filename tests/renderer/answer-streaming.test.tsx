@@ -23,7 +23,8 @@ it('replaces an Ollama preview with the final answer and clears the next preview
   window.tokensmith = {
     getAppVersion: async () => 'test', loadAppState: async () => state,
     saveAppState: async (next: unknown) => next, listCollections: async () => [], listMaterials: async () => [],
-    studyDocuments: async () => [], sendChatMessage, cancelChatRequest,
+    studyDocuments: async () => [], resolveChatQuestion: async ({ prompt }: { prompt: string }) =>
+      ({ mode: 'standalone', query: prompt, clarification: '', reasoning: false, calculator: false }), sendChatMessage, cancelChatRequest,
     onMaterialIndexProgress: () => () => {}, onOllamaPullProgress: () => () => {}
   } as unknown as TokenSmithBridge
 

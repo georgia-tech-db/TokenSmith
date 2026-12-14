@@ -3868,7 +3868,7 @@ function ChatScreen({
     }
 
     try {
-      if (window.tokensmith && (documentScope.length > 0 || activeConversation.practiceReference)) {
+      if (window.tokensmith) {
         const tokensmith = window.tokensmith
         const searchStartedAt = performance.now()
         setPendingStatusText('understanding question ...')
@@ -3884,7 +3884,7 @@ function ChatScreen({
           modelSettings: activeModelSettings
         }, {
           resolve: (request) => tokensmith.resolveChatQuestion(request),
-          search: (query) => {
+          search: !documentScope.length && !activeConversation.practiceReference ? undefined : (query) => {
             const reference = activeConversation.practiceReference
             if (history.length === 0 && reference && passage?.messageId === reference.questionId) {
               return Promise.resolve({ sources: sourcesInScope(reference.sources, documentScope) })
@@ -3914,7 +3914,7 @@ function ChatScreen({
         previewFirstSource(progressId, retrievedSources ?? [], prompt)
         progress.stage(progressId, 'Preparing answer', { inputChars: prompt.length + (retrievedSources ?? []).reduce((n, source) => n + source.excerpt.length, 0), contextual: conversationContextMode === 'contextual' })
         const searchDisplayMs = performance.now() - searchStartedAt
-        if (searchDisplayMs < 450) {
+        if (documentScope.length > 0 && searchDisplayMs < 450) {
           await new Promise((resolve) => window.setTimeout(resolve, 450 - searchDisplayMs))
         }
 
@@ -3951,6 +3951,7 @@ function ChatScreen({
             selectedPassage: passage,
             prompt, answerPrompt: rewrittenRequest?.answerPrompt,
             retrievalQuery: rewrittenRequest?.retrievalQuery,
+            calculator: rewrittenRequest?.calculator,
             conversationContextMode: conversationContextMode === 'clarify' ? undefined : conversationContextMode,
             referenceExchange: rewrittenRequest?.referenceExchange,
             modelSettings: activeModelSettings,
