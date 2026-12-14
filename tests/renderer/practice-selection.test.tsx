@@ -87,17 +87,18 @@ function questionFixture() {
   return { ...f, source }
 }
 
-async function startGeneratedPractice(model: Record<string, string>) {
+async function startGeneratedPractice(model: Record<string, string>, nextText = 'Sunlight supplies energy.', multipleSources = false) {
   const f = questionFixture()
   f.state().practice.sessions = []
   f.state().practice.activeSessionId = undefined
   Object.assign(f.state().models[0], model)
-  Object.assign(f.bridge, { searchLibrary: vi.fn(async () => ({ sources: [f.source] })) })
+  const sources = multipleSources ? [f.source, { ...f.source, chunkId: 'two' }, { ...f.source, chunkId: 'three' }] : [f.source]
+  Object.assign(f.bridge, { searchLibrary: vi.fn(async () => ({ sources })) })
   const reply = (question: string) => ({ text: JSON.stringify({ question, correctAnswer: true,
     objective: 'Photosynthesis', criteria: [{ id: 'c1', description: 'Sunlight', evidence: [{ sourceKey: 'course/1:1:one', quote: f.source.excerpt }] }],
     assumptions: [], explanation: 'Sunlight provides energy.' }), sources: [f.source] })
   let finish!: () => void
-  const next = new Promise(resolve => { finish = () => resolve(reply('Sunlight supplies energy.')) })
+  const next = new Promise(resolve => { finish = () => resolve(reply(nextText)) })
   f.bridge.sendChatMessage.mockResolvedValueOnce(reply('Leaves make sugars.')).mockReturnValueOnce(next)
   const user = userEvent.setup()
   render(<App />)
@@ -105,7 +106,7 @@ async function startGeneratedPractice(model: Record<string, string>) {
   await user.type(await screen.findByLabelText('Your topic'), 'Photosynthesis')
   await user.click(screen.getByRole('button', { name: 'Start practice' }))
   await screen.findByRole('button', { name: 'True' })
-  return { ...f, user, finish, session: () => f.state().practice.sessions[0] }
+  return { ...f, user, finish, reply, session: () => f.state().practice.sessions[0] }
 }
 
 it('shares one in-flight local question with Next and only commits its passage on advance', async () => {
@@ -124,6 +125,47 @@ it('shares one in-flight local question with Next and only commits its passage o
   expect(f.session().currentIndex).toBe(1)
   expect(f.session().questionSourceCursor).toBe(2)
   expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2)
+})
+
+it('defers replacing a repeated prefetch until Next, then rotates the passage and keeps the key', async () => {
+  const f = await startGeneratedPractice({ engine: 'ollama', ollamaModelName: 'gemma4:e4b' }, 'LEAVES make sugars!', true)
+  await waitFor(() => expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2))
+  await act(async () => f.finish())
+  expect(f.session().questionSourceCursor).toBe(1)
+  expect(f.session().questionTargetAnswer).toBeUndefined()
+  expect(screen.queryByRole('alert')).toBeNull()
+  await f.user.click(screen.getByRole('button', { name: 'True' }))
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2)
+  f.bridge.sendChatMessage.mockResolvedValueOnce(f.reply('Sunlight supplies energy.')).mockReturnValue(new Promise(() => {}))
+  await f.user.click(screen.getByRole('button', { name: 'Next question' }))
+  await waitFor(() => expect(f.session().questions).toHaveLength(2))
+  const [, repeated, replacement] = f.bridge.sendChatMessage.mock.calls.map(([req]) => JSON.parse(req.prompt))
+  expect(repeated.focusSourceKey).toBe('course/1:1:two')
+  expect(replacement.focusSourceKey).toBe('course/1:1:three')
+  expect(replacement.targetAnswer).toBe(repeated.targetAnswer)
+  expect(replacement.instruction).toMatch(/different fact/)
+  expect(f.session().questions.map((q: { text: string }) => q.text)).toEqual(['Leaves make sugars.', 'Sunlight supplies energy.'])
+  expect(f.session().questions[0].attempts[0].answer).toBe('True')
+  expect(f.session().questionSourceCursor).toBe(3)
+})
+
+it('keeps the answer and waits for an explicit retry when a cloud question repeats', async () => {
+  const f = await startGeneratedPractice({ engine: 'remote' }, 'Leaves make sugars.')
+  await f.user.click(screen.getByRole('button', { name: 'True' }))
+  await f.user.click(screen.getByRole('button', { name: 'Next question' }))
+  await act(async () => f.finish())
+  expect((await screen.findByRole('alert')).textContent).toMatch(/repeated an earlier question/)
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(2)
+  expect(f.session().questions).toHaveLength(1)
+  expect(f.session().questions[0].attempts).toHaveLength(1)
+  expect(f.session().currentIndex).toBe(0)
+  const target = f.session().questionTargetAnswer
+  expect(typeof target).toBe('boolean')
+  f.bridge.sendChatMessage.mockResolvedValueOnce(f.reply('Sunlight supplies energy.'))
+  await f.user.click(screen.getByRole('button', { name: 'Retry question' }))
+  await waitFor(() => expect(f.session().questions).toHaveLength(2))
+  expect(f.session().questions[1].requestedAnswer).toBe(target)
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(3)
 })
 
 it('cancels the local question on leaving Practice and ignores a late reply when returning', async () => {

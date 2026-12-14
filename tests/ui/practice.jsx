@@ -145,10 +145,11 @@ window.tokensmith = {
     const binary = kind === 'true_false_question'
     const questionNumber = preparing ? JSON.parse(request.prompt).questionNumber : 0
     const correctAnswer = preparing && JSON.parse(request.prompt).targetAnswer
+    const repeat = params.has('duplicate-question') && questionCalls <= 3
     const text = preparing ? JSON.stringify({
-      question: binary ? (params.has('duplicate-question') ? true : correctAnswer)
-        ? `The ancestor path lets insertion propagate a split to its parent${questionNumber > 2 && !params.has('duplicate-question') ? ` in insertion example ${questionNumber}` : ''}.`
-        : `Insertion never uses the ancestor path to propagate a split to its parent${questionNumber > 2 ? ` in insertion example ${questionNumber}` : ''}.`
+      question: binary ? (repeat || correctAnswer)
+        ? `The ancestor path lets insertion propagate a split to its parent${questionNumber > 1 && !repeat ? ` in insertion example ${questionNumber}` : ''}.`
+        : `Insertion never uses the ancestor path to propagate a split to its parent${questionNumber > 1 ? ` in insertion example ${questionNumber}` : ''}.`
         : `Why does insertion keep track of ancestor nodes${questionCalls > 1 ? ` (question ${questionCalls})` : ''}?`,
       ...(preparing && (params.has('open-question-always') || (params.has('open-question-first') && questionCalls === 1)) ? { question: 'If a crash interrupts the table update, what state results?' } : {}),
       ...(binary ? { correctAnswer: params.has('bad-true-false-key') ? 'true' : correctAnswer,

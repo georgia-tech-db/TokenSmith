@@ -101,7 +101,7 @@ export function PracticeScreen(props: Props) {
   type Generated = { prepared: PracticeSession; generated: PracticeQuestion | null; generationMs: number; cursor: (current: PracticeSession) => PracticeSession }
   const prefetchFor = useRef<string | null>(null)
   const prefetch = useRef<{ id: string; controller: AbortController; sessionId: string; modelId: string; scopeKey: string
-    sources: ChatSource[]; settled: boolean; result: Promise<Generated | undefined> } | null>(null)
+    sources: ChatSource[]; settled: boolean; result: Promise<Generated | { retry: Generated['cursor'] } | undefined> } | null>(null)
   const session = state.sessions.find(item => item.id === state.activeSessionId)
   const mastery = useMemo(() => practiceMastery(state.sessions, [], state.masteryRecords), [state.sessions, state.masteryRecords])
   const sessionTopics = session ? practiceTopics(session) : []
@@ -354,14 +354,16 @@ export function PracticeScreen(props: Props) {
     const ready = prefetch.current?.sessionId === target.id && prefetch.current.modelId === target.modelId &&
       prefetch.current.scopeKey === scopeKey ? prefetch.current : undefined
     void perform(target, 'Preparing question', async (client, id, signal) => {
+      let next = target
       if (ready) {
         if (!ready.settled) readWhileWaiting(id, ready.sources)
         const result = await ready.result
         if (prefetch.current === ready) prefetch.current = null
         signal.throwIfAborted()
-        if (result) return result
+        if (result && 'retry' in result) next = result.retry(target)
+        else if (result) return result
       }
-      return ask(client, target, id, signal, (cursor, candidates) => {
+      return ask(client, next, id, signal, (cursor, candidates) => {
         if (operation.current?.id !== id || signal.aborted) return
         updateSession(target.id, cursor)
         progress.stage(id, 'Preparing question')
@@ -405,9 +407,12 @@ export function PracticeScreen(props: Props) {
     const id = crypto.randomUUID()
     const controller = new AbortController()
     const client = createPracticeClient(window.tokensmith, selectedModel, settings, { materials: props.materials, embeddingModels: props.embeddingModels }, state.sessions, Math.random, state.masteryRecords)
+    let retry: Generated['cursor'] | undefined
     const job = { id, controller, sessionId: target.id, modelId: target.modelId, scopeKey: studyScopeKey(target.documents), sources: [] as ChatSource[], settled: false,
       // Nothing is saved until the student asks for the question. A failed prefetch leaves the session as it was.
-      result: ask(client, target, id, controller.signal, (_cursor, candidates) => { job.sources = candidates }).catch(() => {
+      result: ask(client, target, id, controller.signal, (cursor, candidates) => { retry = cursor; job.sources = candidates }).catch(reason => {
+        // Keep the target and advance the passage only when Next is requested.
+        if (retry && readAppFailure(reason)?.code === 'TS-PRACTICE-006') return { retry }
         // Next question then generates in view and reports any failure as it does today.
         if (prefetch.current === job) prefetch.current = null
         return undefined
@@ -591,7 +596,7 @@ export function PracticeScreen(props: Props) {
         onChange={event => { void openPracticeFile(event.target.files?.[0]); event.target.value = '' }} /></div>}
       <div className="practice-status">
         {unsaved && <RecoveryNotice failure={saveFailure(error)} actions={{ save: { label: 'Retry saving', run: () => persist(unsaved, current => current) } }}><p>Changes have not been saved. Keep this window open until saving succeeds.</p></RecoveryNotice>}
-        {error && !unsaved && (failure ? <RecoveryNotice failure={failure} actions={{
+        {error && !unsaved && (failure && failure.code !== 'TS-PRACTICE-006' ? <RecoveryNotice failure={failure} actions={{
           retry: { label: 'Try question again', run: () => { if (session) generate(session) } },
           connect: { label: model?.engine === 'remote' ? 'Reconnect cloud model' : 'Open Ollama', run: async () => { if (model?.engine === 'remote') props.onConnectCloud(model); else await window.tokensmith?.openOllamaApp() } },
           'choose-model': { label: 'Choose another practice model', run: () => openModelPicker(value => value + 1) },

@@ -51,17 +51,52 @@ export function practiceSystemPrompt(task: PracticeTask, allowedIds?: string[]):
   return [...instructions, 'JSON schema: ' + JSON.stringify(practiceResponseSchema(task))].join('\n')
 }
 
-export function quizQuestionPrompt({ questionNumber, previousQuestions = [], previousQuestionsFromPassage = [], previousTestedIdeas = [], topic, targetAnswer, focusSourceKey }: {
+export function quizQuestionPrompt({ questionNumber, previousQuestions = [], previousQuestionsFromPassage = [], previousTestedIdeas = [], topic, targetAnswer, focusSourceKey, retry }: {
+  retry?: boolean
   previousTestedIdeas?: string[]
   questionNumber: number; previousQuestions?: string[]; topic?: PracticeTopic; targetAnswer?: boolean
   focusSourceKey?: string
   previousQuestionsFromPassage?: { question: string; correctAnswer?: boolean; testedIdeas: string[]; supportingQuotes: string[] }[]
 }): string {
   return JSON.stringify({ task: 'Prepare one useful, evidence-grounded True/False learning check.', questionNumber, previousQuestions, previousQuestionsFromPassage, previousTestedIdeas,
+    ...(previousQuestions.length ? { instruction: retry
+      ? 'Choose a different fact from the focus passage. Change the claim itself, not just its introduction. Prefer a sentence that has not been quoted yet.'
+      : 'Use a detail not tested by the earlier questions. Prefer a new supporting quote. Check that the conclusion is different.' } : {}),
     ...(focusSourceKey ? { focusSourceKey } : {}),
     ...(targetAnswer !== undefined ? { targetAnswer } : {}),
     ...(topic ? { topic: topic.title, ...(topic.objectives?.length ? { learningObjectives: topic.objectives } : {}), ...(topic.question && topic.answer ? {
       chatReference: trimReferenceExchange({ question: topic.question, answer: topic.answer }, 3000) } : {}) } : {}) })
+}
+
+// Preserve mathematical operators and numbers. A shared passage or rubric alone
+// is too broad: one passage can support several different questions.
+function statementTokens(text: string) {
+  return text.normalize('NFC').toLowerCase().replace(/^\s*true\s*\/\s*false\s*:\s*/, '')
+    .replace(/[.!?。！？\s]+$/u, '').match(/[\p{L}\p{M}\p{N}_]+|[^\s$`]/gu) ?? []
+}
+
+export function repeatsPracticeQuestion(text: string, questions: PracticeQuestion[]): boolean {
+  const next = statementTokens(text)
+  return questions.some(question => {
+    const prior = statementTokens(question.text)
+    const shorter = Math.min(prior.length, next.length)
+    let start = 0
+    while (start < shorter && prior[start] === next[start]) start++
+    if (start === prior.length && start === next.length) return true
+    // Catch a short phrase substituted in an otherwise identical long statement.
+    // Keep changes to numbers, symbols and single-letter variables distinct.
+    if (shorter < 18) return false
+    let end = 0
+    while (start + end < shorter && prior.at(-end - 1) === next.at(-end - 1)) end++
+    const longer = Math.max(prior.length, next.length)
+    // A new introduction can lead to the same long conclusion. Avoid treating
+    // changed numeric inputs or inequalities as introductory wording.
+    if (start === 0 && end >= Math.max(16, longer / 2) &&
+      ![prior, next].some(tokens => tokens.slice(0, -end).some(token => /[\p{N}<>≤≥=≠]/u.test(token)))) return true
+    const changed = longer - start - end
+    if (changed > Math.floor(shorter / 10)) return false
+    return [prior, next].every(tokens => tokens.slice(start, tokens.length - end).every(token => /^\p{L}{2,}$/u.test(token)))
+  })
 }
 
 function record(value: unknown): Record<string, unknown> {
