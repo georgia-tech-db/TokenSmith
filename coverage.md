@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16275/20992 | 77.5% |
-| Renderer only (included above) | 6860/10273 | 66.8% |
-| TypeScript unit + renderer suites alone | 14011/20992 | 66.7% |
+| Frontend / Electron (TypeScript / TSX) | 16317/21007 | 77.7% |
+| Renderer only (included above) | 6884/10270 | 67.0% |
+| TypeScript unit + renderer suites alone | 14099/21007 | 67.1% |
 | Backend (Python) | 3006/3320 | 90.5% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -53,7 +53,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 526/764 | 68.8% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 777/910 | 85.4% |
+| `src/main/python/python-engine-service.ts` | 771/904 | 85.3% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -68,7 +68,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/answer-source-preview.ts` | 53/53 | 100.0% |
 | `src/renderer/src/AnswerExplanation.tsx` | 74/88 | 84.1% |
 | `src/renderer/src/AnswerReview.tsx` | 101/112 | 90.2% |
-| `src/renderer/src/App.tsx` | 2803/5643 | 49.7% |
+| `src/renderer/src/App.tsx` | 2815/5644 | 49.9% |
 | `src/renderer/src/chat-interactions.ts` | 158/158 | 100.0% |
 | `src/renderer/src/ChatDepthPicker.tsx` | 8/49 | 16.3% |
 | `src/renderer/src/ChatModelPicker.tsx` | 58/66 | 87.9% |
@@ -95,7 +95,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/MarkdownSourceViewer.tsx` | 94/148 | 63.5% |
 | `src/renderer/src/MasteryMeter.tsx` | 21/21 | 100.0% |
 | `src/renderer/src/MessageAvatar.tsx` | 7/7 | 100.0% |
-| `src/renderer/src/MessageComposer.tsx` | 22/25 | 88.0% |
+| `src/renderer/src/MessageComposer.tsx` | 25/25 | 100.0% |
 | `src/renderer/src/MessageText.tsx` | 72/75 | 96.0% |
 | `src/renderer/src/practice-client.ts` | 119/119 | 100.0% |
 | `src/renderer/src/PracticeChatSuggestions.tsx` | 4/51 | 7.8% |
@@ -103,8 +103,8 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/PracticeFeedbackView.tsx` | 16/28 | 57.1% |
 | `src/renderer/src/PracticePacks.tsx` | 4/13 | 30.8% |
 | `src/renderer/src/PracticeQuestionView.tsx` | 38/47 | 80.9% |
-| `src/renderer/src/PracticeScreen.tsx` | 450/509 | 88.4% |
-| `src/renderer/src/PracticeTopicPicker.tsx` | 168/183 | 91.8% |
+| `src/renderer/src/PracticeScreen.tsx` | 455/511 | 89.0% |
+| `src/renderer/src/PracticeTopicPicker.tsx` | 163/172 | 94.8% |
 | `src/renderer/src/PreparationModels.tsx` | 73/73 | 100.0% |
 | `src/renderer/src/PreparationProgressText.tsx` | 14/14 | 100.0% |
 | `src/renderer/src/QueryPlanPanel.tsx` | 195/229 | 85.2% |
@@ -120,7 +120,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/SourcePane.tsx` | 29/29 | 100.0% |
 | `src/renderer/src/SourceRecovery.tsx` | 13/13 | 100.0% |
 | `src/renderer/src/SourceTray.tsx` | 66/74 | 89.2% |
-| `src/renderer/src/StudyDocumentPicker.tsx` | 32/36 | 88.9% |
+| `src/renderer/src/StudyDocumentPicker.tsx` | 41/41 | 100.0% |
 | `src/renderer/src/StudyHeader.tsx` | 21/21 | 100.0% |
 | `src/renderer/src/StudyMaterialsPane.tsx` | 29/29 | 100.0% |
 | `src/renderer/src/StudySidebar.tsx` | 37/46 | 80.4% |
@@ -167,15 +167,15 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/shared/saved-topics.ts` | 19/19 | 100.0% |
 | `src/shared/study-chat-pipeline.ts` | 96/96 | 100.0% |
 | `src/shared/study-document-loading.ts` | 26/27 | 96.3% |
-| `src/shared/study-scope.ts` | 65/65 | 100.0% |
+| `src/shared/study-scope.ts` | 84/84 | 100.0% |
 | `src/shared/topic-inventory-generation.ts` | 101/101 | 100.0% |
-| `src/shared/topic-inventory.ts` | 105/105 | 100.0% |
+| `src/shared/topic-inventory.ts` | 110/110 | 100.0% |
 | `src/shared/topic-response.ts` | 41/41 | 100.0% |
 | `src/shared/true-false-statement.ts` | 12/14 | 85.7% |
 | `src/shared/typography.ts` | 15/15 | 100.0% |
 
 </details>
 
-Measured commit: 931330d6132c0766605e20b4eba84c9a32c58c0b
+Measured commit: 52f7236d3fd24607391c162c5fdda57815932bcb
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49211804535)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49319984125)
