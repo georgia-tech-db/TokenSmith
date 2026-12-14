@@ -114,6 +114,7 @@
 
 
 .folder-preparation-source { max-width: 480px; margin: 20px 0 24px; }
+.folder-preparation-pickers { display: flex; gap: 12px; }
 .folder-preparation .folder-preparation-choose { width: 100%; min-height: 56px; justify-content: center; gap: 12px; font-size: 1rem; }
 .folder-preparation-selected-path { margin: 10px 0 0; overflow-wrap: anywhere; color: var(--muted); font-size: .9rem; }
 

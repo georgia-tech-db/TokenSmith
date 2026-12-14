@@ -15,6 +15,7 @@ const search: LocalModel = { ...cloud, id: 'search', name: 'Study search', role:
 function fixture() {
   const bridge = {
     pickDocumentFolder: vi.fn().mockResolvedValue({ path: '/course/Notes.md', title: 'Notes', kind: 'document', canceled: false }),
+    pickMaterialFolder: vi.fn().mockResolvedValue({ path: '/course', title: 'Course', kind: 'folder', canceled: false }),
     getCloudConnections: vi.fn().mockResolvedValue({ connections: [], secureStorageAvailable: true }),
     discoverCloudModels: vi.fn().mockImplementation(async input => ({ ok: true, value: [input.role === 'embedder' ? 'study-embed' : 'study-chat'] })),
     connectCloudGenerator: vi.fn().mockImplementation(async input => ({ ok: true, value: { ...(input.role === 'embedder' ? search : cloud), baseUrl: input.baseUrl } })),
@@ -40,7 +41,7 @@ async function open() {
   return user
 }
 async function choose(user: ReturnType<typeof userEvent.setup>, mode = 'Basic Chunking') {
-  await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+  await user.click(screen.getByRole('button', { name: 'Choose file' }))
   await user.click(screen.getByRole('button', { name: mode }))
 }
 async function connect(user: ReturnType<typeof userEvent.setup>, role = 'chat') {
@@ -73,6 +74,27 @@ describe('library preparation choices', () => {
     }))
   })
 
+  it('chooses a folder through the directory picker without invoking the file picker', async () => {
+    const bridge = fixture(); const confirm = vi.fn()
+    render(<Harness confirm={confirm} />); const user = await open()
+    await user.click(screen.getByRole('button', { name: 'Choose folder' }))
+    expect(bridge.pickMaterialFolder).toHaveBeenCalledOnce()
+    expect(bridge.pickDocumentFolder).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Basic Chunking' }))
+    await user.click(screen.getByRole('button', { name: 'Create library' }))
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ path: '/course', kind: 'folder' }))
+  })
+
+  it('retries a failed folder selection using the directory picker', async () => {
+    const bridge = fixture(); bridge.pickMaterialFolder.mockRejectedValueOnce(Error('File permission denied.'))
+    render(<Harness />); const user = await open()
+    await user.click(screen.getByRole('button', { name: 'Choose folder' }))
+    await user.click(screen.getByRole('button', { name: 'Choose another file or folder' }))
+    expect(bridge.pickMaterialFolder).toHaveBeenCalledTimes(2)
+    expect(bridge.pickDocumentFolder).not.toHaveBeenCalled()
+    expect(screen.getByText('/course')).toBeTruthy()
+  })
+
   it('offers one shared reconnect from search when Basic Chunking has no saved chat model', async () => {
     fixture()
     const offlineChat: LocalModel = { ...cloud, status: 'needsRuntime' }
@@ -90,6 +112,41 @@ describe('library preparation choices', () => {
     expect(screen.queryByRole('button', { name: 'Reconnect chat and search' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Check search connection' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Check chat connection' })).toBeTruthy()
+  })
+
+  it('retries model discovery after a network failure when reconnecting chat and search after restart', async () => {
+    const bridge = fixture()
+    bridge.discoverCloudModels.mockResolvedValueOnce({ ok: false, error: { code: 'network', message: 'Could not reach the service.' } })
+    const baseUrl = 'https://provider.example/v1'
+    const models: LocalModel[] = [cloud, search].map(model => ({
+      ...model, baseUrl, status: 'needsRuntime', cloudCredentialStatus: 'reconnect'
+    }))
+    const onModelConnected = vi.fn()
+    render(<PreparationModels models={models} selectedModelId={cloud.id} embeddingId={search.id}
+      settings={{ ...defaultPreparation(), mode: 'ai', modelId: cloud.id }}
+      onSettings={vi.fn()} onEmbedding={vi.fn()} onModelConnected={onModelConnected} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Reconnect chat and search' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.type(dialog.getByLabelText('Custom connection API key'), 'fixture-only')
+    await user.selectOptions(dialog.getByLabelText('Save connection'), 'session')
+    await user.click(dialog.getByRole('button', { name: 'Connect and find models' }))
+    expect((await dialog.findByRole('alert')).textContent).toContain('TS-CLOUD-005')
+    expect(dialog.queryByRole('radio')).toBeNull()
+    expect(bridge.connectCloudGenerator).not.toHaveBeenCalled()
+    expect(onModelConnected).not.toHaveBeenCalled()
+
+    await user.click(dialog.getByRole('button', { name: 'Retry connection' }))
+    await user.click(await dialog.findByRole('radio', { name: 'study-chat' }))
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(bridge.discoverCloudModels).toHaveBeenCalledTimes(2)
+    expect(bridge.discoverCloudModels.mock.calls[1][0]).toMatchObject({ baseUrl, apiKey: 'fixture-only', role: 'generator' })
+    await user.click(dialog.getByRole('button', { name: 'Use this model' }))
+    expect(bridge.connectCloudGenerator).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      baseUrl, apiKey: 'fixture-only', remember: false, modelId: cloud.id, modelName: 'study-chat'
+    }))
+    expect(onModelConnected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: cloud.id }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   for (const chatEngine of ['local', 'cloud'] as const) for (const searchEngine of ['local', 'cloud'] as const) {
@@ -124,7 +181,7 @@ describe('library preparation choices', () => {
     const guidance = document.getElementById(confirm.getAttribute('aria-describedby')!)!
     expect(guidance.textContent).toContain('TS-LIB-008')
     expect(guidance.textContent).toContain('Choose a folder or file')
-    await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+    await user.click(screen.getByRole('button', { name: 'Choose file' }))
     expect(confirm.disabled).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Basic Chunking' }))
     expect(confirm.disabled).toBe(false)
@@ -142,13 +199,13 @@ describe('library preparation choices', () => {
     const bridge = fixture(); render(<Harness />); const user = await open(); await choose(user)
     await user.clear(screen.getByLabelText('Name')); await user.type(screen.getByLabelText('Name'), 'My course')
     bridge.pickDocumentFolder.mockResolvedValue({ path: '/Other.pdf', title: 'Other', canceled: false, kind: 'document' })
-    await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+    await user.click(screen.getByRole('button', { name: 'Choose file' }))
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('My course')
   })
   it('canceled native picker leaves the form recoverable', async () => {
     const bridge = fixture(); bridge.pickDocumentFolder.mockResolvedValueOnce({ canceled: true })
     render(<Harness />); const user = await open()
-    await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+    await user.click(screen.getByRole('button', { name: 'Choose file' }))
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('')
     await choose(user)
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Notes')
@@ -156,7 +213,7 @@ describe('library preparation choices', () => {
   it('shows picker errors and allows another selection', async () => {
     const bridge = fixture(); bridge.pickDocumentFolder.mockRejectedValueOnce(Error('File unavailable'))
     render(<Harness />); const user = await open()
-    await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+    await user.click(screen.getByRole('button', { name: 'Choose file' }))
     expect(screen.getByRole('alert').textContent).toContain('TS-FILE-002')
     await user.click(screen.getByRole('button', { name: 'Choose another file or folder' })); expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -164,7 +221,7 @@ describe('library preparation choices', () => {
     const bridge = fixture(); let release!: (value: unknown) => void
     bridge.pickDocumentFolder.mockImplementationOnce(() => new Promise(done => { release = done }))
     render(<Harness />); const user = await open()
-    await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+    await user.click(screen.getByRole('button', { name: 'Choose file' }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await user.click(screen.getByRole('button', { name: 'New library' }))
     await act(async () => release({ path: '/stale.pdf', title: 'Stale' }))

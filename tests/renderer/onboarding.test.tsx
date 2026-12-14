@@ -61,7 +61,7 @@ async function importDocument(entry = 'setup') {
     await user.click(within(screen.getByRole('navigation', { name: 'Primary navigation' })).getByRole('button', { name: 'Libraries' }))
     await user.click(screen.getByRole('button', { name: 'Create New Library' }))
   } else await user.click(screen.getByRole('button', { name: 'Add documents' }))
-  await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+  await user.click(screen.getByRole('button', { name: 'Choose file' }))
   await user.click(screen.getByRole('button', { name: 'LLM-Based Chunking' }))
   await user.click(screen.getByRole('button', { name: 'Create library' }))
   return user
@@ -187,7 +187,7 @@ it('cloud setup replaces an unavailable first-run default after a failed local d
   })
   render(<App />); const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: 'Add documents' }))
-  await user.click(screen.getByRole('button', { name: 'Choose folder or file' }))
+  await user.click(screen.getByRole('button', { name: 'Choose file' }))
   await user.click(screen.getByRole('button', { name: 'LLM-Based Chunking' }))
   await user.selectOptions(screen.getByLabelText('Preparation and chat model'), 'action:connect-cloud')
   const dialog = within(screen.getByRole('dialog'))

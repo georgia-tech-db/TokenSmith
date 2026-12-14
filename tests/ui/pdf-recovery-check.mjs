@@ -28,10 +28,11 @@ async function stateWhen(check) {
 async function select(path) {
   await application.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }) }, path)
 }
-async function add(path) {
+async function add(path, kind = 'file') {
   await select(path)
   await page.getByRole('button', { name: 'Add documents', exact: true }).click()
   const form = page.getByRole('region', { name: 'Prepare document folder' })
+  await form.getByRole('button', { name: kind === 'folder' ? 'Choose folder' : 'Choose file', exact: true }).click()
   await form.getByRole('button', { name: 'Basic Chunking', exact: true }).click()
   await form.getByRole('button', { name: 'Add documents', exact: true }).click()
   await form.waitFor({ state: 'hidden' })
@@ -77,7 +78,7 @@ try {
   await select(originalPath)
   await page.getByRole('button', { name: 'Add documents', exact: true }).click()
   const form = page.getByRole('region', { name: 'Prepare document folder' })
-  await form.getByRole('button', { name: 'Choose folder or file' }).click()
+  await form.getByRole('button', { name: 'Choose file' }).click()
   await form.getByRole('button', { name: 'Basic Chunking' }).click()
   await form.getByRole('button', { name: 'Create library' }).click()
   // The first library is ready before its document selection is persisted.
@@ -156,7 +157,7 @@ try {
   const folder = join(root, 'Mixed folder'); await mkdir(folder)
   const good = join(folder, 'good.md'), bad = join(folder, 'broken.pdf')
   await writeFile(good, documentText); pdf(bad, 'corrupt')
-  await add(folder)
+  await add(folder, 'folder')
   const partial = await stateWhen(s => s.materials.some(m => m.path === folder && m.status === 'ready'))
   const mixed = partial.materials.find(m => m.path === folder)
   assert.equal(mixed.preparationIssueCount, 1)
