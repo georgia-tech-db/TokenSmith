@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: f7c4cbde42341ccdf041a492cac0f7b08bdcd11c
+Measured commit: 41ba5fc9ddd991b791b56949dce7a9416de0d682
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49452696164)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49454993149)
