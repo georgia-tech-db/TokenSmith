@@ -15,14 +15,14 @@ Local models run through Ollama. You can also connect a cloud model with an API 
 
 ## Download
 
-[Latest release](https://github.com/georgia-tech-db/TokenSmith/releases/latest) | [Release notes for v0.2.0](https://github.com/georgia-tech-db/TokenSmith/releases/tag/v0.2.0)
+[Latest release](https://github.com/georgia-tech-db/TokenSmith/releases/latest) | [Release notes for v0.2.1](https://github.com/georgia-tech-db/TokenSmith/releases/tag/v0.2.1)
 
-| Platform | Download v0.2.0 |
+| Platform | Download v0.2.1 |
 | --- | --- |
-| macOS (Apple Silicon) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-mac-arm64.dmg) |
-| macOS (Intel, macOS 15+) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-mac-x64.dmg) |
-| Windows (x64) | [Portable ZIP](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-win-x64.zip) |
-| Linux (x64) | [AppImage](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-linux-x64.AppImage) · [Debian package](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/tokensmith_0.2.0_amd64.deb) · [Tarball](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.0/TokenSmith-0.2.0-linux-x64.tar.gz) |
+| macOS (Apple Silicon) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.1/TokenSmith-0.2.1-mac-arm64.dmg) |
+| macOS (Intel, macOS 15+) | [DMG](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.1/TokenSmith-0.2.1-mac-x64.dmg) |
+| Windows (x64) | [Portable ZIP](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.1/TokenSmith-0.2.1-win-x64.zip) |
+| Linux (x64) | [AppImage](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.1/TokenSmith-0.2.1-linux-x64.AppImage) · [Debian package](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.1/tokensmith_0.2.1_amd64.deb) · [Tarball](https://github.com/georgia-tech-db/TokenSmith/releases/download/v0.2.1/TokenSmith-0.2.1-linux-x64.tar.gz) |
 
 ## Demo
 
