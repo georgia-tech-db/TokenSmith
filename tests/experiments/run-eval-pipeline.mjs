@@ -33,7 +33,7 @@ mkdirSync(dir, { recursive: true })
 try {
   const { values } = parseArgs({ options: {
     'embedder-model': { type: 'string', default: 'gemini-embedding-2' },
-    'generator-model': { type: 'string', default: 'gemma-4-26b-a4b-it' },
+    'generator-model': { type: 'string', default: 'gemini-3.1-flash-lite' },
     'judge-model': { type: 'string', default: 'gemini-3.5-flash-lite' },
     'pass-rate': { type: 'string', default: '0.85' }
   } })

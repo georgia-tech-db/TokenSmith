@@ -20,13 +20,13 @@ For GitHub Actions, add `GEMINI_API_KEY` as a repository Actions secret. Run **C
 | Role | Default model | Local override |
 | --- | --- | --- |
 | Index excerpts and embed queries | `gemini-embedding-2` | `--embedder-model` |
-| Rewrite questions and generate answers | `gemma-4-26b-a4b-it` | `--generator-model` |
+| Rewrite questions and generate answers | `gemini-3.1-flash-lite` | `--generator-model` |
 | Grade answers | `gemini-3.5-flash-lite` | `--judge-model` |
 
 Use distinct generator and judge models. Pass overrides after `npm run test:eval:cloud --`. Calls are sequential, with at least 12.1 seconds between chat requests to the same model and 2.1 seconds between embedding requests. These intervals reduce bursts. The project can still hit its quota.
 
 1. Gemini grades five [calibration examples](../fixtures/buzzdb/regression/judge-controls.json) without seeing the expected verdicts. Any mismatch stops the run before indexing. These examples catch obvious grading errors but cannot establish accuracy.
-2. The bundled worker indexes the PDFs into a fresh temporary profile. The app rewrites each question, runs hybrid retrieval within its collection and sends the question and selected evidence to the generator. Reference answers and criteria stay out of the generator prompt. The profile is removed at exit.
+2. The bundled worker indexes the PDFs into a fresh temporary profile. The evaluator requests the app’s question rewrite schema with a 1,024-token output budget. The app parses that result, runs hybrid retrieval within its collection and sends the question and selected evidence to the generator. Reference answers and criteria stay out of the generator prompt. The profile is removed at exit.
 3. Gemini assesses each required criterion, checks for material errors in additional claims and gives a short rationale. An answer passes only if every criterion is satisfied and the additional claims check is clear. The per-answer score measures the fraction of criteria satisfied. An incorrect extra claim can fail an answer even with full coverage.
 
 ## Interpret results

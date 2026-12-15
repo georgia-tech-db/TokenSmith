@@ -1,4 +1,5 @@
 // Cloud evaluation for the checked-in public cross-domain benchmark (PR #182).
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,7 @@ import { requireTranspiledTs } from '../unit/typescript/ts-module-loader.mjs'
 import { judgeRequest, geminiDecision } from './gemini-judge.mjs'
 import { startEvaluationWorker } from './eval-worker.mjs'
 
+const { questionRewriteSchema } = requireTranspiledTs('src/main/engine/question-rewrite.ts')
 const { prepareRewrittenStudyChat } = requireTranspiledTs('src/shared/study-chat-pipeline.ts')
 const { remoteGeneratorFetch, setRemoteGeneratorTransport } = requireTranspiledTs('src/main/engine/remote-generator-network.ts')
 const { resolveRemoteChatQuestion, runRemoteStudyEngine } = requireTranspiledTs('src/main/engine/remote-chat-service.ts')
@@ -28,17 +30,32 @@ function model(role, name, apiKey) {
     providerId: 'gemini', baseUrl: geminiUrl, remoteModelName: name, apiKey }
 }
 
+// Scope structured output to the production question resolver. Answers are
+// free text, and the judge supplies its own separate rubric schema.
+const rewriting = new AsyncLocalStorage()
+
+export function geminiChatRequest(body, isRewrite) {
+  if (!isRewrite) return body
+  return {
+    ...body, max_tokens: 1024,
+    response_format: { type: 'json_schema', json_schema: {
+      name: 'question_rewrite', strict: true, schema: questionRewriteSchema
+    } }
+  }
+}
+
 // This runner issues requests sequentially. Keep separate clocks for the
 // generator and judge so that one model's quota never delays the other.
 function installGeminiTransport() {
   const next = new Map()
   setRemoteGeneratorTransport(async (url, init) => {
     if (url !== geminiUrl + '/chat/completions') throw new Error('Unexpected cloud evaluation endpoint')
-    const { model } = JSON.parse(init.body)
+    const body = geminiChatRequest(JSON.parse(init.body), rewriting.getStore())
+    const { model } = body
     const delay = (next.get(model) ?? 0) - performance.now()
     if (delay > 0) await wait(delay, undefined, { signal: init.signal })
     next.set(model, performance.now() + 12_100)
-    return fetch(url, { ...init, redirect: 'error' })
+    return fetch(url, { ...init, body: JSON.stringify(body), redirect: 'error' })
   })
 }
 
@@ -90,7 +107,7 @@ async function answerCase(input, { worker, userDataPath, collections, embedder, 
     modelSettings: { contextLength: 8192, maxLength: 1536, temperature: 0, topP: 1 },
     applicationSettings: { suggestionMode: 'off', followUpSuggestionCount: 0, searchMode: 'hybrid' }
   }, {
-    resolve: resolveRemoteChatQuestion,
+    resolve: request => rewriting.run(true, () => resolveRemoteChatQuestion(request)),
     search: async query => checkedSearch(await worker.request('search', {
       userDataPath, query, materials, limit: topK, searchMode: 'hybrid', embeddingModels: [embedder]
     }), materials)

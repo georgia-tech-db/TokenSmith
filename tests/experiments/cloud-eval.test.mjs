@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { checkedSearch, cloudGate, documents, evaluateCloud } from './cloud-eval.mjs'
+import { checkedSearch, cloudGate, documents, evaluateCloud, geminiChatRequest } from './cloud-eval.mjs'
 import { startEvaluationWorker } from './eval-worker.mjs'
 import { judgeRequest, scoreRubric } from './gemini-judge.mjs'
 
@@ -11,7 +11,7 @@ const readJson = path => JSON.parse(readFileSync(path, 'utf8'))
 const cases = readJson('tests/benchmarks/cross_domain_cases.json')
 const controls = readJson('tests/fixtures/buzzdb/regression/judge-controls.json')
 const settings = {
-  embedder: 'gemini-embedding-2', generator: 'gemma-4-26b-a4b-it',
+  embedder: 'gemini-embedding-2', generator: 'gemini-3.1-flash-lite',
   judge: 'gemini-3.5-flash-lite', passRate: 0.85
 }
 
@@ -25,6 +25,22 @@ test('cloud evaluation requires a credential, distinct models and a valid pass r
   for (const judge of [settings.generator, 'models/' + settings.generator]) {
     await assert.rejects(evaluateCloud({ ...settings, judge }), /different model/)
   }
+})
+
+test('only question rewrites request the app schema and a larger output budget', () => {
+  const body = { model: settings.generator, max_tokens: 512 }
+  const rewrite = geminiChatRequest(body, true)
+  assert.equal(rewrite.max_tokens, 1024)
+  assert.equal(rewrite.response_format.type, 'json_schema')
+  const { schema, strict } = rewrite.response_format.json_schema
+  assert.equal(strict, true)
+  assert.deepEqual(schema.required, Object.keys(schema.properties))
+  assert.ok(schema.required.includes('query'))
+  assert.deepEqual(schema.properties.mode.enum, ['standalone', 'contextual', 'clarify'])
+  assert.equal(schema.additionalProperties, false)
+  assert.equal(geminiChatRequest(body, false), body)
+  const { request } = judgeRequest(controls[0], settings.judge)
+  assert.equal(geminiChatRequest(request, false), request)
 })
 
 test('all five calibration requests withhold labels and require an explicit decision on every fact', () => {
