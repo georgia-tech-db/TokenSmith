@@ -1,19 +1,48 @@
 name: Cloud answer evaluation
 
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  check-merge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      evaluate: ${{ steps.check.outputs.result }}
+    steps:
+      - name: Check whether a merged pull request introduced this commit
+        id: check
+        uses: actions/github-script@v8
+        with:
+          retries: 2
+          script: |
+            if (context.eventName === 'workflow_dispatch') return true
+            // GitHub may publish the push before the merged PR record is visible.
+            for (const delay of [0, 5000, 15000]) {
+              if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+              const { data } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                ...context.repo, commit_sha: context.sha
+              })
+              const pr = data.find(p => p.merged_at && p.base.ref === 'main' && p.merge_commit_sha === context.sha)
+              if (pr) {
+                core.info(`Evaluating PR #${pr.number} at ${context.sha}`)
+                return true
+              }
+            }
+            core.info('No merged pull request found for this commit. Skipping Gemini.')
+            return false
+
   evaluate:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true)
+    needs: check-merge
+    if: needs.check-merge.outputs.evaluate == 'true'
     concurrency:
       group: cloud-evaluation
       queue: max
@@ -22,8 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Evaluate the commit that landed on main, never the contributor's head branch.
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
