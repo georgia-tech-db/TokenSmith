@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16551/21235 | 77.9% |
-| Renderer only (included above) | 7013/10399 | 67.4% |
-| TypeScript unit + renderer suites alone | 14330/21235 | 67.5% |
+| Frontend / Electron (TypeScript / TSX) | 16554/21235 | 78.0% |
+| Renderer only (included above) | 7015/10399 | 67.5% |
+| TypeScript unit + renderer suites alone | 14332/21235 | 67.5% |
 | Backend (Python) | 3006/3320 | 90.5% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -53,7 +53,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 526/761 | 69.1% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 774/904 | 85.6% |
+| `src/main/python/python-engine-service.ts` | 775/904 | 85.7% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -68,7 +68,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/answer-source-preview.ts` | 53/53 | 100.0% |
 | `src/renderer/src/AnswerExplanation.tsx` | 74/88 | 84.1% |
 | `src/renderer/src/AnswerReview.tsx` | 101/112 | 90.2% |
-| `src/renderer/src/App.tsx` | 2813/5644 | 49.8% |
+| `src/renderer/src/App.tsx` | 2815/5644 | 49.9% |
 | `src/renderer/src/chat-interactions.ts` | 158/158 | 100.0% |
 | `src/renderer/src/ChatDepthPicker.tsx` | 8/49 | 16.3% |
 | `src/renderer/src/ChatModelPicker.tsx` | 58/66 | 87.9% |
@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 3f2ae57e71ca1a2710a83bea62b0f98ecc39dffb
+Measured commit: 33c60f9fa9bd446f06b46f9aeaae0754d434a100
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49457216686)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49586528168)
