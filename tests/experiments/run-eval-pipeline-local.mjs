@@ -5,7 +5,7 @@
 //   2) Sequential local generation and judging, with configurable models
 //   3) Ollama nomic-embed-text for local embeddings + FAISS/SQLite hybrid search
 //   4) Local Ollama generator (qwen2.5:3b, temperature: 0, seed: 42)
-//   5) Local Ollama JSON schema judge replacing cloud Jev
+//   5) Local Ollama JSON schema judge
 //   6) Decoupled caching via --sources-from <retrieved-sources.json>
 //
 // Usage:
@@ -21,9 +21,8 @@
 import { evaluateAnswer } from './local-eval-judge.mjs'
 import { gradeDecision, localChatOptions, indexFingerprint } from './local-eval-policy.mjs'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
-import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
-import { resolve, dirname, join, delimiter, basename } from 'node:path'
+import { startEvaluationWorker } from './eval-worker.mjs'
+import { resolve, dirname, join, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { requireTranspiledTs } from '../unit/typescript/ts-module-loader.mjs'
@@ -267,75 +266,7 @@ function mapFileSourceToChatSource(source) {
   }
 }
 
-// ---- Python Engine Worker setup ----
-const pythonBin = process.platform === 'win32'
-  ? join(root, 'app_runtime', 'python', 'python.exe')
-  : join(root, 'app_runtime', 'python', 'bin', 'python')
-
-function appPythonEnv() {
-  if (process.platform === 'win32') return { PYTHONIOENCODING: 'utf-8' }
-  const runtimeRoot = dirname(dirname(resolve(pythonBin)))
-  const libRoot = join(runtimeRoot, 'lib')
-  const pyLibName = existsSync(libRoot)
-    ? readdirSync(libRoot).find((name) => /^python3\.\d+$/.test(name))
-    : undefined
-  const pyLib = pyLibName ? join(libRoot, pyLibName) : join(libRoot, 'python3.10')
-  const sitePackages = join(pyLib, 'site-packages')
-  const hasStdlib = existsSync(join(pyLib, 'encodings', '__init__.py'))
-  const parts = []
-  if (hasStdlib) parts.push(pyLib)
-  if (existsSync(sitePackages)) parts.push(sitePackages)
-  return {
-    ...(hasStdlib ? { PYTHONHOME: runtimeRoot } : {}),
-    ...(parts.length ? { PYTHONPATH: parts.join(delimiter) } : {}),
-    DYLD_FALLBACK_LIBRARY_PATH: libRoot,
-    LD_LIBRARY_PATH: libRoot,
-    PYTHONIOENCODING: 'utf-8'
-  }
-}
-
 let worker
-const pending = new Map()
-let sequence = 0
-
-function startWorker() {
-  worker = spawn(pythonBin, [resolve(root, 'python_engine', 'tokensmith_engine.py')], {
-    cwd: root,
-    env: { ...process.env, ...appPythonEnv() },
-    stdio: ['pipe', 'pipe', 'inherit']
-  })
-
-  worker.on('error', (error) => {
-    for (const request of pending.values()) { clearTimeout(request.timer); request.reject(error) }
-    pending.clear()
-  })
-  worker.on('exit', (code) => {
-    for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error(`Worker exited: ${code}`)) }
-    pending.clear()
-  })
-
-  createInterface({ input: worker.stdout }).on('line', (line) => {
-    if (!line.trim()) return
-    let event
-    try { event = JSON.parse(line) } catch { return }
-    const request = pending.get(event.id)
-    if (!request || event.progress) return
-    if (event.ok === undefined) return
-    clearTimeout(request.timer)
-    pending.delete(event.id)
-    if (event.ok) request.resolve(event.result)
-    else request.reject(new Error(event.error))
-  })
-}
-
-function workerRequest(command, payload, timeoutMs = 600_000) {
-  const id = String(++sequence)
-  return new Promise((resolvePromise, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${command} timed out`)) }, timeoutMs)
-    pending.set(id, { resolve: resolvePromise, reject, timer })
-    worker.stdin.write(JSON.stringify({ id, command, payload }) + '\n')
-  })
-}
 
 // Embedder specification for TokenSmith engine
 const embedderSpec = {
@@ -805,12 +736,7 @@ try {
 
   // Start Python engine worker if live indexing is required
   if (!isDryRun && !useSourcesFrom) {
-    if (!existsSync(pythonBin)) {
-      throw new Error(`Python binary not found at ${pythonBin}. Run: npm run setup:python-runtime`)
-    }
-    startWorker()
-    const health = await workerRequest('health', {})
-    if (!health?.ok) throw new Error('Python engine health check failed.')
+    worker = await startEvaluationWorker()
   }
 
   // Iterate over each dataset task
@@ -873,7 +799,7 @@ try {
       let cachedMaterial = null
       if (!forceReindex) {
         try {
-          const listResult = await workerRequest('list_materials', { userDataPath })
+          const listResult = await worker.request('list_materials', { userDataPath })
           const materials = listResult?.materials ?? []
           cachedMaterial = materials.find(
             (m) =>
@@ -891,7 +817,7 @@ try {
         console.log(`✓ Reusing cached embeddings for ${basename(task.pdfPath)} (${material.chunkCount} chunks, 0s overhead).\n`)
       } else {
         console.log(`Indexing ${basename(task.pdfPath)} via Ollama ${embedderModel}...`)
-        const indexResult = await workerRequest('index_material', {
+        const indexResult = await worker.request('index_material', {
           path: task.pdfPath,
           userDataPath,
           model: embedderSpec
@@ -981,7 +907,7 @@ try {
           const prepared = await prepareRewrittenStudyChat(chatRequest, {
             resolve: resolveEvaluationQuestion,
             search: async (query) => {
-              const result = await workerRequest('search', {
+              const result = await worker.request('search', {
                 userDataPath,
                 query,
                 materials: [material],
@@ -1175,10 +1101,7 @@ try {
     allDatasetResults.push(taskResults)
   }
 } finally {
-  if (worker) {
-    worker.stdin.end()
-    worker.kill()
-  }
+  await worker?.close()
 }
 
 // ---- Phase 4: Final Multi-Dataset Summary & Gate Status ----
