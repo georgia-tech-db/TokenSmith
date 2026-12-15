@@ -26,7 +26,7 @@ Local models run through Ollama. You can also connect a cloud model with an API 
 
 ## Demo
 
-https://github.com/user-attachments/assets/933908db-2117-4e90-9628-74e2038bbbfa
+https://github.com/user-attachments/assets/786a0afb-440d-4d97-9e0e-0f39414c2d55
 
 ## Get Started
 
