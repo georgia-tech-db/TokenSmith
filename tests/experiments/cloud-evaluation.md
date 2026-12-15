@@ -13,7 +13,11 @@ npm run setup:python-runtime
 npm run test:eval:cloud
 ```
 
-For GitHub Actions, add `GEMINI_API_KEY` as a repository Actions secret. Run **Cloud answer evaluation** manually on `main`. Only the evaluation step receives the key. Regular CI runs `node --test tests/experiments/cloud-eval.test.mjs` to verify configuration, grading rules and PDF extraction without sending requests to Google. Those checks produce no benchmark score.
+## GitHub Actions
+
+Add `GEMINI_API_KEY` as a repository Actions secret. **Cloud answer evaluation** runs automatically after each pull request merges into `main`, including contributions from forks. It evaluates the commit that landed on `main`. You can also run it manually on `main` from the Actions tab. Live runs queue up and run one at a time to limit bursts of Gemini requests.
+
+Only the live evaluation step receives the key. Opening or updating a pull request, closing it without merging, and pushing directly to `main` do not trigger live calls. Regular CI runs `node --test tests/experiments/cloud-eval.test.mjs` to verify configuration, grading rules and PDF extraction without sending requests to Google. Those checks produce no benchmark score.
 
 ## What runs
 
