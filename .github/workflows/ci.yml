@@ -35,6 +35,8 @@ jobs:
         run: npm run test:eval:fast
       - name: Set up bundled Python
         run: npm run setup:python-runtime
+      - name: Check cloud evaluation rules and extract public PDFs
+        run: node --test tests/experiments/cloud-eval.test.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
