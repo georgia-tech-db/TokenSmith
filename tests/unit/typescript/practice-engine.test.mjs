@@ -7,12 +7,12 @@ const { runOllamaStudyEngine } = requireTranspiledTs('src/main/engine/ollama-ser
 const { runRemoteStudyEngine } = requireTranspiledTs('src/main/engine/remote-chat-service.ts')
 const source = { title: 'Notes', materialId: 'c1', documentId: 1, chunkId: 'ch.1', excerpt: 'The ancestor path lets insertion propagate a split to its parent.' }
 const base = {
-  practiceTask: 'true_false_question', prompt: '{"questionNumber":1,"targetAnswer":true}', messages: [], materials: [], settings: {},
+  practiceTask: 'true_false_question', prompt: '{"questionNumber":1,"targetAnswers":[true,false]}', messages: [], materials: [], settings: {},
   retrievedSources: [source], applicationSettings: { suggestionMode: 'on', explanationDepthEnabled: true, explanationDepth: 'detailed' },
   model: { engine: 'ollama', name: 'Test', ollamaModelName: 'test', contextLength: 8192 },
   modelSettings: { contextLength: 8192, maxLength: 1024, reasoningMode: 'off', thinking: false, systemMessage: 'Custom chat persona.' }
 }
-const raw = '{"question":"Ancestor paths let insertion propagate splits to parents.","correctAnswer":true,"explanation":"Source 1 is quoted verbatim."}'
+const raw = '{"questions":[{"question":"Ancestor paths let insertion propagate splits to parents.","correctAnswer":true,"explanation":"Source 1 is quoted verbatim."}]}'
 
 async function mocked(handler, run) {
   const saved = globalThis.fetch
@@ -44,7 +44,7 @@ test('Ollama practice uses structured output and preserves JSON, with no follow-
     if (body.options.num_predict === 1) return { prompt_eval_count: 2000 }
     assert.equal(body.think, false)
     assert.equal(body.options.temperature, 0.3)
-    assert.ok(body.format.required.includes('correctAnswer'))
+    assert.ok(body.format.properties.questions.items.required.includes('correctAnswer'))
     return { done_reason: 'stop', message: { content: raw } }
   }, () => runOllamaStudyEngine(base))
   assert.equal(calls.length, 1) // No token probe or verification completion.
@@ -60,7 +60,7 @@ test('Auto practice budgets locally and sends one completion without a token pro
     assert.equal(body.think, false)
     assert.notEqual(body.options.num_predict, 1)
     assert.equal(body.options.num_predict, 1024)
-    assert.ok(body.format.required.includes('correctAnswer'))
+    assert.ok(body.format.properties.questions.items.required.includes('correctAnswer'))
     return { done_reason: 'stop', message: { content: raw } }
   }, () => runOllamaStudyEngine({ ...base, model: { ...base.model, ollamaModelName: 'practice-auto-grow' },
     modelSettings: { ...base.modelSettings, contextLengthMode: 'auto', contextLength: 2048 } }))
@@ -75,11 +75,15 @@ test('True/False preparation uses its dedicated schema on Ollama and prompt on r
   assert.match(prepared.messages[0].content, /True\/False practice statement/)
   assert.match(prepared.messages[0].content, /targetAnswer/)
   assert.equal(shouldGenerateFollowUps(request), false)
-  const binary = '{"correctAnswer":false}'
+  const binary = '{"questions":[{"correctAnswer":false},{"correctAnswer":true}]}'
   const local = await mocked((url, body) => {
     if (url.endsWith('/show')) return { capabilities: ['thinking'] }
     if (body.options.num_predict === 1) return { prompt_eval_count: 2000 }
-    assert.equal(body.format.properties.correctAnswer.type, 'boolean')
+    assert.deepEqual(body.format.required, ['questions'])
+    const questions = body.format.properties.questions
+    assert.equal(questions.minItems, 1)
+    assert.equal(questions.maxItems, 2)
+    assert.equal(questions.items.properties.correctAnswer.type, 'boolean')
     assert.equal(body.think, false)
     assert.equal(body.options.temperature, 0.3)
     return { done_reason: 'stop', message: { content: binary } }

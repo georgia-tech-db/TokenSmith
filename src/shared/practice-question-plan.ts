@@ -51,18 +51,27 @@ export function practiceQuestionPlan(session: PracticeSession, cursor = session.
 
 function passagePlan(session: PracticeSession, cursor: number) {
   const sources = practicePassages(session)
-  const totalQuestions = sources.length * practiceQuestionsPerPassage
+  const finished = new Set<string>()
   const used = new Map<string, number>()
   for (const question of session.questions) {
     const key = question.focusSourceKey || (question.sources[0] && practiceSourceKey(question.sources[0]))
     if (key) used.set(key, (used.get(key) ?? 0) + 1)
+    if (key && question.passageComplete) finished.add(key)
+  }
+  const totalQuestions = sources.reduce((sum, source) => {
+    const key = practiceSourceKey(source)
+    return sum + (finished.has(key) ? used.get(key)! : practiceQuestionsPerPassage)
+  }, 0)
+  const count = (source: ChatSource) => {
+    const key = practiceSourceKey(source)
+    return finished.has(key) ? practiceQuestionsPerPassage : used.get(key) ?? 0
   }
   const start = Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0
   if (session.questions.length < totalQuestions) {
-    const leastUsed = Math.min(...sources.map(s => used.get(practiceSourceKey(s)) ?? 0))
+    const leastUsed = Math.min(...sources.map(count))
     for (let offset = 0; offset < sources.length; offset++) {
       const source = sources[(start + offset) % sources.length]
-      if ((used.get(practiceSourceKey(source)) ?? 0) === leastUsed && leastUsed < practiceQuestionsPerPassage) {
+      if (count(source) === leastUsed && leastUsed < practiceQuestionsPerPassage) {
         return { passageCount: sources.length, totalQuestions, source, nextCursor: start + offset + 1 }
       }
     }

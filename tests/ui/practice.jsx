@@ -144,7 +144,7 @@ window.tokensmith = {
     const evidence = request.retrievedSources?.map(source => ({ sourceKey: `${source.materialId}:${source.documentId}:${source.sourceUnitId || source.chunkId}`, quote: source.context || source.excerpt })) || []
     const binary = kind === 'true_false_question'
     const questionNumber = preparing ? JSON.parse(request.prompt).questionNumber : 0
-    const correctAnswer = preparing && JSON.parse(request.prompt).targetAnswer
+    const correctAnswer = preparing && JSON.parse(request.prompt).targetAnswers[0]
     const repeat = params.has('duplicate-question') && questionCalls <= 3
     const text = preparing ? JSON.stringify({
       question: binary ? (repeat || correctAnswer)
@@ -163,6 +163,12 @@ window.tokensmith = {
       ],
       explanation: Array(params.has('long-explanation') ? 12 : 1).fill('Record each internal node while descending. If a leaf splits, use this path to update its parent and continue upward if necessary.').join('\n\n')
     }) : 'The path tells insertion where to propagate a split without searching from the root again.'
+    if (preparing && params.has('paired')) {
+      const first = JSON.parse(text)
+      const partner = { ...first, question: `The root in example ${questionNumber} can split.`, correctAnswer: true,
+        explanation: 'An overfull root splits and creates a new level.' }
+      return { text: JSON.stringify({ questions: [first, partner] }), sources: request.retrievedSources }
+    }
     return { text, sources: request.retrievedSources || [] }
   },
   getMarkdownForSource: async source => {

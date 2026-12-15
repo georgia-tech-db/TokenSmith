@@ -87,7 +87,7 @@ function questionFixture() {
   return { ...f, source }
 }
 
-async function startGeneratedPractice(model: Record<string, string>, nextText = 'Sunlight supplies energy.', multipleSources = false) {
+async function startGeneratedPractice(model: Record<string, string>, nextText = 'Sunlight supplies energy.', multipleSources = false, paired = false) {
   const f = questionFixture()
   f.state().practice.sessions = []
   f.state().practice.activeSessionId = undefined
@@ -99,7 +99,9 @@ async function startGeneratedPractice(model: Record<string, string>, nextText = 
     assumptions: [], explanation: 'Sunlight provides energy.' }), sources: [f.source] })
   let finish!: () => void
   const next = new Promise(resolve => { finish = () => resolve(reply(nextText)) })
-  f.bridge.sendChatMessage.mockResolvedValueOnce(reply('Leaves make sugars.')).mockReturnValueOnce(next)
+  const first = reply('Leaves make sugars.')
+  if (paired) first.text = JSON.stringify({ questions: [JSON.parse(first.text), JSON.parse(reply(nextText).text)] })
+  f.bridge.sendChatMessage.mockResolvedValueOnce(first).mockReturnValueOnce(next)
   const user = userEvent.setup()
   render(<App />)
   await act(async () => f.resolve([available]))
@@ -108,6 +110,23 @@ async function startGeneratedPractice(model: Record<string, string>, nextText = 
   await screen.findByRole('button', { name: 'True' })
   return { ...f, user, finish, reply, session: () => f.state().practice.sessions[0] }
 }
+
+it.each(['ollama', 'remote'])('serves a pair from one %s request and only saves the second question on Next', async engine => {
+  const partner = 'Sunlight supplies energy.'
+  const f = await startGeneratedPractice({ engine, ollamaModelName: 'gemma4:e4b' }, partner, false, true)
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(f.bridge.sendChatMessage.mock.calls[0][0].prompt).targetAnswers).toHaveLength(2)
+  expect(JSON.stringify(f.session())).not.toContain(partner)
+  expect(f.session().questions).toHaveLength(1)
+  await f.user.click(screen.getByRole('button', { name: 'True' }))
+  await f.user.click(screen.getByRole('button', { name: 'Next question' }))
+  await waitFor(() => expect(f.session().questions).toHaveLength(2))
+  expect(f.session().questions[0].attempts[0].answer).toBe('True')
+  expect(f.session().questions[1].text).toBe(partner)
+  expect(f.session().questions[1].attempts).toHaveLength(0)
+  expect(f.session().currentIndex).toBe(1)
+  expect(f.bridge.sendChatMessage).toHaveBeenCalledTimes(1)
+})
 
 it('shares one in-flight local question with Next and only commits its passage on advance', async () => {
   const f = await startGeneratedPractice({ engine: 'ollama', ollamaModelName: 'gemma4:26b' })
@@ -142,7 +161,7 @@ it('defers replacing a repeated prefetch until Next, then rotates the passage an
   const [, repeated, replacement] = f.bridge.sendChatMessage.mock.calls.map(([req]) => JSON.parse(req.prompt))
   expect(repeated.focusSourceKey).toBe('course/1:1:two')
   expect(replacement.focusSourceKey).toBe('course/1:1:three')
-  expect(replacement.targetAnswer).toBe(repeated.targetAnswer)
+  expect(replacement.targetAnswers[0]).toBe(repeated.targetAnswers[0])
   expect(replacement.instruction).toMatch(/different fact/)
   expect(f.session().questions.map((q: { text: string }) => q.text)).toEqual(['Leaves make sugars.', 'Sunlight supplies energy.'])
   expect(f.session().questions[0].attempts[0].answer).toBe('True')

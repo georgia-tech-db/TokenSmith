@@ -296,10 +296,10 @@ test('a distinct question preserves returned quotes and key even on a requested-
 test('random targets allow runs of the same answer and do not alternate by question number', async () => {
   const draws = [0, 0.49, 0.5, 0.99, 0.1, 0.9], targets = []
   const client = createPracticeClient({ sendChatMessage: async request => {
-    targets.push(JSON.parse(request.prompt).targetAnswer)
+    targets.push(...JSON.parse(request.prompt).targetAnswers)
     return { text: JSON.stringify({ ...trueFalseData, correctAnswer: targets.at(-1) }), sources: [source] }
   } }, model, settings, undefined, [], () => draws.shift())
-  for (let i = 0; i < 6; i++) await client.question(session, String(i), new AbortController().signal)
+  for (let i = 0; i < 3; i++) await client.question(session, String(i), new AbortController().signal)
   assert.deepEqual(targets, [true, true, false, false, true, false])
   assert.equal(draws.length, 0)
 })
@@ -317,9 +317,9 @@ test('manual retry keeps the truth target and advances the passage across saved 
   await assert.rejects(client.question(saved, 'first', new AbortController().signal, remember), /Could not read/)
   saved = normalizePracticeState(JSON.parse(JSON.stringify({ sessions: [saved] }))).sessions[0]
   await client.question(saved, 'retry', new AbortController().signal, remember)
-  assert.equal(draws, 1)
+  assert.equal(draws, 3, 'The first target is retained and each request draws a second target')
   assert.deepEqual(requests.map(r => r.retrievedSources[0].chunkId), ['ch.1', 'ch.2'])
-  assert.deepEqual(requests.map(r => JSON.parse(r.prompt).targetAnswer), [false, false])
+  assert.deepEqual(requests.map(r => JSON.parse(r.prompt).targetAnswers[0]), [false, false])
 })
 
 test('rotation stays within the topic, wraps, and continues across sessions without crossing collections', async () => {
@@ -369,7 +369,14 @@ test('one passage yields two questions, ten yield twenty, and completion makes n
     let saved = { ...session, topic: { ...session.topic, sources: pool }, questions: [] }
     const requests = []
     const client = createPracticeClient({ sendChatMessage: async request => {
-      requests.push(request); return { text: JSON.stringify({ ...trueFalseData, question: `Split scenario ${requests.length} requires a parent update.` }), sources: request.retrievedSources }
+      requests.push(request)
+      const { focusSourceKey, reservedQuestions } = JSON.parse(request.prompt)
+      assert.equal(reservedQuestions.length, requests.length - 1)
+      const questions = [`Split ${requests.length} requires a parent update.`, `Leaves in case ${requests.length} are linked.`].map(question => ({
+        ...trueFalseData, question,
+        criteria: [{ id: 'c1', description: 'Split', evidence: [{ sourceKey: focusSourceKey, quote: source.excerpt }] }]
+      }))
+      return { text: JSON.stringify({ questions }), sources: request.retrievedSources }
     } }, model, settings)
     assert.equal(practiceQuestionPlan(saved).totalQuestions, count * 2)
     for (let i = 0; i < count * 2; i++) {
@@ -377,8 +384,10 @@ test('one passage yields two questions, ten yield twenty, and completion makes n
       saved = normalizePracticeState(JSON.parse(JSON.stringify({ sessions: [{ ...saved, questions: [...saved.questions, next] }] }))).sessions[0]
     }
     assert.equal(await client.question(saved, 'complete', new AbortController().signal), null)
-    assert.equal(requests.length, count * 2)
-    assert.deepEqual(requests.map(r => r.retrievedSources[0].chunkId), [...pool, ...pool].map(s => s.chunkId))
+    assert.equal(requests.length, count)
+    assert.deepEqual(requests.map(r => r.retrievedSources[0].chunkId), pool.map(s => s.chunkId))
+    assert.deepEqual(saved.questions.map(q => q.focusSourceKey), [...pool, ...pool].map(practiceSourceKey))
+    assert.equal(new Set(saved.questions.map(q => q.text)).size, count * 2)
     assert.equal(practiceQuestionPlan(saved).source, undefined)
   }
 })

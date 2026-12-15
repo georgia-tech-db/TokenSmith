@@ -29,7 +29,7 @@ import { PracticeTopicPicker } from './PracticeTopicPicker'
 import { PracticeActions, PracticeComposer } from './PracticeComposer'
 import { ConversationViewport } from './ConversationViewport'
 import { PracticeFeedbackView } from './PracticeFeedbackView'
-import { createPracticeClient } from './practice-client'
+import { createPracticeClient, type PracticePairs } from './practice-client'
 import type { GenerationProgressApi } from './hooks/useGenerationProgress'
 import { useSourceReader, type SourceReaderProps } from './hooks/useSourceReader'
 import type { AnswerSourceDocument } from './answer-source-preview'
@@ -99,10 +99,16 @@ export function PracticeScreen(props: Props) {
   const operation = useRef<{ id: string; controller: AbortController; sessionId: string; scopeKey: string } | null>(null)
   // The next question is generated while the current one is on screen and saved when the student asks for it.
   type Generated = { prepared: PracticeSession; generated: PracticeQuestion | null; generationMs: number; cursor: (current: PracticeSession) => PracticeSession }
+  // Foreground requests and local prefetch share only unshown partners.
+  // Keep them out of persisted history, exports and mastery calculations.
+  const pairs = useRef<PracticePairs>(new Map())
   const prefetchFor = useRef<string | null>(null)
   const prefetch = useRef<{ id: string; controller: AbortController; sessionId: string; modelId: string; scopeKey: string
     sources: ChatSource[]; settled: boolean; result: Promise<Generated | { retry: Generated['cursor'] } | undefined> } | null>(null)
   const session = state.sessions.find(item => item.id === state.activeSessionId)
+  useLayoutEffect(() => {
+    if (!session) pairs.current.clear()
+  }, [session?.id])
   const mastery = useMemo(() => practiceMastery(state.sessions, [], state.masteryRecords), [state.sessions, state.masteryRecords])
   const sessionTopics = session ? practiceTopics(session) : []
   const practicedTopics = new Set(session?.questions.filter(q => q.attempts.length && q.concept).map(q => practiceConceptKey(q.concept!)))
@@ -323,7 +329,7 @@ export function PracticeScreen(props: Props) {
     progress.begin({ id, materialIds: target.documents.map(d => d.materialId), kind: 'quiz', label, conversationId: target.id, model: selectedModel,
       settings: target.modelSettings, onStop: stop })
     try {
-      const result = await run(createPracticeClient(window.tokensmith, selectedModel, settings, { materials: props.materials, embeddingModels: props.embeddingModels }, state.sessions, Math.random, state.masteryRecords), id, controller.signal)
+      const result = await run(createPracticeClient(window.tokensmith, selectedModel, settings, { materials: props.materials, embeddingModels: props.embeddingModels }, state.sessions, Math.random, state.masteryRecords, pairs.current), id, controller.signal)
       if (operation.current?.id !== id || controller.signal.aborted) return
       sourcePreview.finish(id)
       complete(result, performance.now() - started)
@@ -406,7 +412,7 @@ export function PracticeScreen(props: Props) {
     if (!target.documents.every(doc => documents.some(available => studyDocumentKey(available) === studyDocumentKey(doc)))) return
     const id = crypto.randomUUID()
     const controller = new AbortController()
-    const client = createPracticeClient(window.tokensmith, selectedModel, settings, { materials: props.materials, embeddingModels: props.embeddingModels }, state.sessions, Math.random, state.masteryRecords)
+    const client = createPracticeClient(window.tokensmith, selectedModel, settings, { materials: props.materials, embeddingModels: props.embeddingModels }, state.sessions, Math.random, state.masteryRecords, pairs.current)
     let retry: Generated['cursor'] | undefined
     const job = { id, controller, sessionId: target.id, modelId: target.modelId, scopeKey: studyScopeKey(target.documents), sources: [] as ChatSource[], settled: false,
       // Nothing is saved until the student asks for the question. A failed prefetch leaves the session as it was.

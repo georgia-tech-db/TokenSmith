@@ -33,7 +33,7 @@ test('question preparation keeps grading criteria hidden and includes assumption
 })
 
 test('learning checks select supporting evidence before wording the claim and keep conditions visible', () => {
-  const schema = practiceResponseSchema('true_false_question')
+  const schema = practiceResponseSchema('true_false_question').properties.questions.items
   assert.ok(schema.required.indexOf('criteria') < schema.required.indexOf('question'))
   assert.match(schema.properties.assumptions.description, /never introduce hidden conditions/)
   const prompt = JSON.parse(quizQuestionPrompt({ questionNumber: 1, focusSourceKey: 'c:1:1' }))
@@ -95,8 +95,8 @@ test('True/False parsing requires usable field types without checking semantics'
   for (const changes of [{ correctAnswer: undefined }, { correctAnswer: 'false' }, { referenceAnswer: '' }, { sources: [] }, { format: 'short_answer' }]) {
     assert.throws(() => gradeTrueFalse({ ...parsed, ...changes }, 'True'), /no usable/)
   }
-  assert.equal(practiceResponseSchema('true_false_question').properties.correctAnswer.type, 'boolean')
-  assert.equal(practiceResponseSchema('true_false_question').properties.criteria.maxItems, 1)
+  assert.equal(practiceResponseSchema('true_false_question').properties.questions.items.properties.correctAnswer.type, 'boolean')
+  assert.equal(practiceResponseSchema('true_false_question').properties.questions.items.properties.criteria.maxItems, 1)
   assert.match(practiceSystemPrompt('true_false_question'), /absence of evidence is not evidence of falsity/i)
   assert.match(practiceSystemPrompt('true_false_question'), /targetAnswer/)
   assert.doesNotMatch(practiceSystemPrompt('true_false_question'), /heap|LRU|B\+|pinning/)
@@ -106,7 +106,7 @@ test('True/False parsing requires usable field types without checking semantics'
 })
 
 test('generation omits retired hints and rejects retired model tasks', () => {
-  const schema = practiceResponseSchema('true_false_question')
+  const schema = practiceResponseSchema('true_false_question').properties.questions.items
   assert.equal(schema.properties.hint, undefined)
   assert.equal(schema.required.includes('hint'), false)
   assert.doesNotMatch(practiceSystemPrompt('true_false_question'), /hint|short-answer|previousAttempt|formative feedback/i)
@@ -140,7 +140,7 @@ test('True/False parsing does not reject wording, citations, uncertainty or unsu
   const withoutSources = parsePracticeQuestion(JSON.stringify(binary), [])
   assert.deepEqual(withoutSources.sources, [])
   assert.throws(() => gradeTrueFalse(withoutSources, 'False'), /no usable/)
-  assert.equal(JSON.parse(quizQuestionPrompt({ questionNumber: 1, targetAnswer: false })).targetAnswer, false)
+  assert.equal(JSON.parse(quizQuestionPrompt({ questionNumber: 1, targetAnswers: [false, true] })).targetAnswers[0], false)
 })
 
 test('Practice catches Gemma restating a range scan with just a phrase changed', () => {

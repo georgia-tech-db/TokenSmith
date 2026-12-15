@@ -65,6 +65,8 @@ export interface PracticeQuestion extends QuestionRules {
   requestedAnswer?: boolean
   sources: ChatSource[]
   focusSourceKey?: string
+  // The batch supplied just one usable fact for this passage.
+  passageComplete?: boolean
   draft: string
   attempts: PracticeAttempt[]
   rubric?: PracticeRubric
