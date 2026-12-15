@@ -2,9 +2,9 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16430/21115 | 77.8% |
-| Renderer only (included above) | 6961/10345 | 67.3% |
-| TypeScript unit + renderer suites alone | 14212/21115 | 67.3% |
+| Frontend / Electron (TypeScript / TSX) | 16554/21235 | 78.0% |
+| Renderer only (included above) | 7015/10399 | 67.5% |
+| TypeScript unit + renderer suites alone | 14332/21235 | 67.5% |
 | Backend (Python) | 3006/3320 | 90.5% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
@@ -53,7 +53,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 526/761 | 69.1% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 771/904 | 85.3% |
+| `src/main/python/python-engine-service.ts` | 775/904 | 85.7% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -97,13 +97,13 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/renderer/src/MessageAvatar.tsx` | 7/7 | 100.0% |
 | `src/renderer/src/MessageComposer.tsx` | 25/25 | 100.0% |
 | `src/renderer/src/MessageText.tsx` | 72/75 | 96.0% |
-| `src/renderer/src/practice-client.ts` | 120/120 | 100.0% |
+| `src/renderer/src/practice-client.ts` | 170/170 | 100.0% |
 | `src/renderer/src/PracticeChatSuggestions.tsx` | 4/51 | 7.8% |
 | `src/renderer/src/PracticeComposer.tsx` | 48/48 | 100.0% |
 | `src/renderer/src/PracticeFeedbackView.tsx` | 16/28 | 57.1% |
 | `src/renderer/src/PracticePacks.tsx` | 4/13 | 30.8% |
 | `src/renderer/src/PracticeQuestionView.tsx` | 38/47 | 80.9% |
-| `src/renderer/src/PracticeScreen.tsx` | 524/581 | 90.2% |
+| `src/renderer/src/PracticeScreen.tsx` | 528/585 | 90.3% |
 | `src/renderer/src/PracticeTopicPicker.tsx` | 163/172 | 94.8% |
 | `src/renderer/src/PreparationModels.tsx` | 73/73 | 100.0% |
 | `src/renderer/src/PreparationProgressText.tsx` | 14/14 | 100.0% |
@@ -154,13 +154,13 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/shared/practice-evidence.ts` | 29/29 | 100.0% |
 | `src/shared/practice-file.ts` | 125/125 | 100.0% |
 | `src/shared/practice-mastery.ts` | 94/94 | 100.0% |
-| `src/shared/practice-question-plan.ts` | 70/71 | 98.6% |
+| `src/shared/practice-question-plan.ts` | 79/80 | 98.8% |
 | `src/shared/practice-saved-session.ts` | 34/34 | 100.0% |
 | `src/shared/practice-study.ts` | 70/70 | 100.0% |
-| `src/shared/practice.ts` | 238/238 | 100.0% |
+| `src/shared/practice.ts` | 240/240 | 100.0% |
 | `src/shared/preparation-progress.ts` | 54/54 | 100.0% |
 | `src/shared/preparation.ts` | 82/82 | 100.0% |
-| `src/shared/quiz.ts` | 151/151 | 100.0% |
+| `src/shared/quiz.ts` | 206/206 | 100.0% |
 | `src/shared/reasoning.ts` | 20/20 | 100.0% |
 | `src/shared/retired-model-state.ts` | 31/31 | 100.0% |
 | `src/shared/retrieval-budget.ts` | 23/23 | 100.0% |
@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: e47dbc60aaa517097888169fdd7cda1f570fdecb
+Measured commit: d2b6b12a271c79bc0f7623c39e00e8e33d8f6e60
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49377756383)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49431477348)
