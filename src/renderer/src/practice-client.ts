@@ -3,16 +3,24 @@ import type { ChatSource, CourseMaterial, LocalModel, TokenSmithSettings } from 
 import type { TokenSmithBridge } from '@shared/bridge'
 import type { PracticeQuestion, PracticeSession, PracticeTopic, PracticeMasteryRecord } from '@shared/practice'
 import { practiceSourceKey, practiceQuestionText } from '../../shared/practice'
-import { parsePracticeQuestion, quizQuestionPrompt, repeatsPracticeQuestion } from '../../shared/quiz'
-import { sourcesInScope } from '../../shared/study-scope'
+import { parsePracticeBatch, quizQuestionPrompt, repeatsPracticeQuestion } from '../../shared/quiz'
+import { sourcesInScope, studyScopeKey } from '../../shared/study-scope'
 import { practiceConceptKey } from '../../shared/practice-study'
 import { loadSavedTopics } from '../../shared/saved-topics'
 import { practiceMastery } from '../../shared/practice-mastery'
 import { practiceEvidence, practiceQuestionPlan, practiceTopics, practiceTopicKey, questionsForTopic } from '../../shared/practice-question-plan'
 import { practiceGenerationTimeoutMessage } from '../../shared/practice-errors'
 
+// Key a reserve by its first question. A speculative request cannot make
+// its partner eligible until the first question actually enters the session.
+type GeneratedQuestion = PracticeQuestion & { requestedAnswer: boolean }
+export type PracticePairs = Map<string, {
+  sessionId: string; modelId: string; scope: string; topic: string; question: GeneratedQuestion
+}>
+
 export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel, settings: TokenSmithSettings,
-  retrieval?: { materials: CourseMaterial[]; embeddingModels: LocalModel[] }, history: PracticeSession[] = [], random: () => number = Math.random, masteryRecords: PracticeMasteryRecord[] = []) {
+  retrieval?: { materials: CourseMaterial[]; embeddingModels: LocalModel[] }, history: PracticeSession[] = [], random: () => number = Math.random, masteryRecords: PracticeMasteryRecord[] = [],
+  pairs: PracticePairs = new Map()) {
   async function send(session: PracticeSession, requestId: string, prompt: string, sources: ChatSource[]) {
     if (model.id !== session.modelId || model.status !== 'ready') throw new Error('The model used for this session is unavailable. Reconnect it before continuing.')
     return bridge.sendChatMessage({
@@ -91,11 +99,37 @@ export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel
       const plan = practiceQuestionPlan(focused, cursor)
       if (!plan.source) return null
       const sources = practiceEvidence(focused, plan.source)
+      const sourceKey = practiceSourceKey(plan.source)
+      const scope = studyScopeKey(session.documents)
+      const topic = practiceTopicKey(selected)
+      const shown = new Set(session.questions.map(q => q.id))
+      const reserved: PracticeQuestion[] = []
+      for (const [parent, pair] of pairs) {
+        if (pair.sessionId !== session.id || pair.modelId !== session.modelId || pair.scope !== scope ||
+          !shown.has(parent) || shown.has(pair.question.id)) {
+          pairs.delete(parent)
+          continue
+        }
+        if (pair.topic !== topic || pair.question.focusSourceKey !== sourceKey) {
+          reserved.push(pair.question)
+          continue
+        }
+        // A re-prepared book can reuse passage IDs with different contents.
+        if (!pair.question.sources.every(old => sources.some(s => practiceSourceKey(s) === practiceSourceKey(old) &&
+          (s.context || s.excerpt) === (old.context || old.excerpt))) ||
+          repeatsPracticeQuestion(pair.question.text, session.questions, pair.question.referenceAnswer)) {
+          pairs.delete(parent)
+          continue
+        }
+        onSelection?.(plan.nextCursor, pair.question.sources, pair.question.requestedAnswer, selected)
+        signal.throwIfAborted()
+        return pair.question
+      }
       const retry = session.questionTargetAnswer !== undefined
       const targetAnswer = session.questionTargetAnswer ?? random() < 0.5
       onSelection?.(plan.nextCursor, sources, targetAnswer, selected)
       signal.throwIfAborted()
-      const sourceKey = practiceSourceKey(plan.source)
+      const targetAnswers: [boolean, boolean] = [targetAnswer, random() < 0.5]
       const passageQuestions = [...history.filter(s => s.id !== session.id)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).flatMap(s => s.questions), ...session.questions]
         .filter(q => (q.focusSourceKey || (q.sources[0] && practiceSourceKey(q.sources[0]))) === sourceKey ||
@@ -107,14 +141,30 @@ export function createPracticeClient(bridge: TokenSmithBridge, model: LocalModel
       const reply = await send(session, requestId, quizQuestionPrompt({ questionNumber: session.questions.length + 1,
         previousQuestions: previous.slice(-12).map(practiceQuestionText), previousQuestionsFromPassage: passageQuestions,
         previousTestedIdeas: [...new Set(previous.flatMap(q => [q.rubric?.objective, ...(q.rubric?.criteria.map(c => c.description) ?? [])]).filter((idea): idea is string => Boolean(idea)))].slice(-40),
-        topic: selected, targetAnswer, focusSourceKey: sourceKey, retry }), sources)
+        reservedQuestions: reserved.slice(-12).map(practiceQuestionText),
+        topic: selected, targetAnswers, focusSourceKey: sourceKey, retry }), sources)
       signal.throwIfAborted()
-      const prepared = parsePracticeQuestion(reply.text, reply.sources)
-      // Prior sessions guide the prompt, but starting over permits deliberate review.
-      if (repeatsPracticeQuestion(prepared.text, session.questions)) throw appError('TS-PRACTICE-006')
-      return { id: crypto.randomUUID(), ...prepared, focusSourceKey: sourceKey, requestedAnswer: targetAnswer,
-        ...(concept && conceptKey ? { concept, masteryCheck: { version: 1 as const, conceptKey, verification: 'none' as const } } : {}),
-        draft: '', attempts: [] }
+      const batch = parsePracticeBatch(reply.text, reply.sources, sourceKey)
+      // Different passages can cover the same fact. Check both visible and
+      // reserved questions, including the first item of this very batch.
+      const accepted: GeneratedQuestion[] = []
+      const prior = [...session.questions, ...reserved]
+      for (const { question, index } of batch.items) {
+        if (repeatsPracticeQuestion(question.text, prior, question.referenceAnswer)) continue
+        const item: GeneratedQuestion = { id: crypto.randomUUID(), ...question, focusSourceKey: sourceKey,
+          requestedAnswer: targetAnswers[index],
+          ...(concept && conceptKey ? { concept, masteryCheck: { version: 1 as const, conceptKey, verification: 'none' as const } } : {}),
+          draft: '', attempts: [] }
+        accepted.push(item)
+        prior.push(item)
+      }
+      const [first, second] = accepted
+      if (!first) throw appError('TS-PRACTICE-006')
+      const revisiting = focused.questions.some(q => (q.focusSourceKey || (q.sources[0] && practiceSourceKey(q.sources[0]))) === sourceKey)
+      if (second && !revisiting) {
+        pairs.set(first.id, { sessionId: session.id, modelId: session.modelId, scope, topic, question: second })
+      } else if (batch.paired) first.passageComplete = true
+      return first
     }
   }
 }

@@ -167,7 +167,7 @@ try {
   assert.equal(await calls('true_false_question'), 2)
 
   // Multi-topic sessions: the question ahead follows the same plan, so topics alternate as before.
-  await page.goto(`${base}?run=${crypto.randomUUID()}&practice&topic-scope`)
+  await page.goto(`${base}?run=${crypto.randomUUID()}&practice&topic-scope&paired`)
   await practice.getByRole('button', { name: /^Chapter 1 — Indexes/ }).click()
   await practice.getByLabel('Select Tree insertion', { exact: true }).check()
   await practice.getByLabel('Select Hash indexes', { exact: true }).check()
@@ -183,6 +183,14 @@ try {
   ids = await concepts()
   assert.equal(ids[2], ids[0], 'Topics keep alternating')
   assert.deepEqual((await session()).questions.map(q => q.item.origin), ['generated', 'generated', 'generated'])
+  assert.equal(await calls('true_false_question'), 2, 'The third question came from the first pair')
+  await button('True').click(); await idlePractice(page)
+  await button('Next question').click(); await questions(4); await idlePractice(page)
+  assert.deepEqual(await concepts(), [ids[0], ids[1], ids[0], ids[1]])
+  assert.equal(new Set((await session()).questions.map(q => q.text)).size, 4)
+  await button('True').click(); await idlePractice(page)
+  await practice.getByRole('heading', { name: 'Practice complete', exact: true }).waitFor()
+  assert.equal(await calls('true_false_question'), 2, 'Four questions from two passages, no extra call at completion')
   assert.deepEqual(errors, [])
   console.log('Practice prefetch: prepared ahead while answering, shown without waiting, nothing saved early, Preparing state when still in flight, cancelled on leaving, Chat, Stop or delete, no restart, nothing beyond the final passage, silent failure retried in view, reload, multi-topic alternation.')
 } catch (error) {

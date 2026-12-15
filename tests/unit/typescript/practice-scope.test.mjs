@@ -20,9 +20,12 @@ function harness(history = []) {
     sendChatMessage: async request => {
       requests.push(request)
       const source = request.retrievedSources[0]
-      return { sources: request.retrievedSources, text: JSON.stringify({ objective: source.excerpt, question: `Scenario ${JSON.parse(request.prompt).questionNumber}. ${source.excerpt}`,
+      const { targetAnswers } = JSON.parse(request.prompt)
+      const questions = targetAnswers.map((correctAnswer, index) => ({
+        objective: source.excerpt, question: `${index ? 'Application' : 'Definition'} of ${source.excerpt}`,
         assumptions: [], criteria: [{ id: 'c1', description: source.excerpt, evidence: [{ sourceKey: practiceSourceKey(source), quote: source.excerpt }] }],
-        explanation: source.excerpt, correctAnswer: JSON.parse(request.prompt).targetAnswer }) }
+        explanation: source.excerpt, correctAnswer }))
+      return { sources: request.retrievedSources, text: JSON.stringify({ questions }) }
     } }
   return { requests, bridge, client: createPracticeClient(bridge, model, settings, { materials: [{ id: 'book/1', collectionRevision: 'r1' }], embeddingModels: [] }, history) }
 }
@@ -33,22 +36,24 @@ function answer(s, q, correct) {
   s.questions.push(q); s.questionTargetAnswer = undefined
 }
 
-test('mixed scope covers every topic, honors unequal limits, resumes and uses one call per question', async () => {
+test('mixed scope covers every topic, honors unequal limits, resumes and uses one paired call per passage', async () => {
   const { client, requests } = harness()
   let s = await client.prepareTopic(session(), signal())
   assert.equal(practiceQuestionPlan(s).totalQuestions, 12)
   for (let i = 0; i < 12; i++) {
     const q = await client.question(s, String(i), signal(), remember(s))
     assert(q)
-    assert.equal(q.concept.id, JSON.parse(requests[i].prompt).topic)
-    assert(requests[i].retrievedSources.every(source => source.excerpt.startsWith(q.concept.title)))
+    const request = requests.find(r => JSON.parse(r.prompt).focusSourceKey === q.focusSourceKey)
+    assert.equal(q.concept.id, JSON.parse(request.prompt).topic)
+    assert(request.retrievedSources.every(source => source.excerpt.startsWith(q.concept.title)))
     answer(s, q, i % 2 === 0)
     s = normalizePracticeState(JSON.parse(JSON.stringify({ sessions: [s] }))).sessions[0]
   }
   assert.equal(new Set(s.questions.slice(0, 3).map(q => q.concept.id)).size, 3)
   assert.deepEqual(topics.map(t => s.questions.filter(q => q.concept.id === t.id).length), [2, 4, 6])
   assert.equal(await client.question(s, 'finished', signal()), null)
-  assert.equal(requests.length, 12)
+  assert.equal(requests.length, 6)
+  assert.equal(new Set(s.questions.map(q => q.text)).size, 12)
 })
 
 test('correct and incorrect answers change only their assigned topic; deletion preserves all topic mastery', async () => {
