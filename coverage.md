@@ -2,7 +2,7 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16550/21235 | 77.9% |
+| Frontend / Electron (TypeScript / TSX) | 16554/21235 | 78.0% |
 | Renderer only (included above) | 7015/10399 | 67.5% |
 | TypeScript unit + renderer suites alone | 14332/21235 | 67.5% |
 | Backend (Python) | 3018/3332 | 90.6% |
@@ -53,7 +53,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 526/761 | 69.1% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 771/904 | 85.3% |
+| `src/main/python/python-engine-service.ts` | 775/904 | 85.7% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: f510f79cacd89729d9529f02e0ce81fd8618b9ed
+Measured commit: 7ad2a3d9dd1ccc2639f03565cb105cd23c07eb3a
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/50988906841)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/50992379895)
