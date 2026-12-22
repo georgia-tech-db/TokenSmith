@@ -9,6 +9,8 @@ except ImportError:
 import base64
 import hashlib
 import json
+import ntpath
+import os
 import re
 import urllib.error
 import urllib.request
@@ -47,14 +49,30 @@ def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _extended_windows_path(path: str) -> str:
+    if path.startswith(('\\\\?\\', '\\\\.\\')):
+        return path
+    # The extended namespace requires an absolute path with no . or .. segments.
+    absolute = ntpath.abspath(path)
+    if absolute.startswith('\\\\'):
+        return '\\\\?\\UNC\\' + absolute[2:]
+    return '\\\\?\\' + absolute
+
+
+def _json_path(path: Path) -> Path:
+    """Use extended paths for Windows I/O without changing paths stored in reports."""
+    return Path(_extended_windows_path(str(path))) if os.name == 'nt' else path
+
+
 def read_json(path: Path, default: Any = None) -> Any:
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        return json.loads(_json_path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return default
 
 
 def write_json(path: Path, value: Any) -> None:
+    path = _json_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
