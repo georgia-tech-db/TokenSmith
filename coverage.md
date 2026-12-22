@@ -2,10 +2,10 @@
 
 | Scope | Covered / total lines | Coverage |
 | --- | ---: | ---: |
-| Frontend / Electron (TypeScript / TSX) | 16554/21235 | 78.0% |
+| Frontend / Electron (TypeScript / TSX) | 16550/21235 | 77.9% |
 | Renderer only (included above) | 7015/10399 | 67.5% |
 | TypeScript unit + renderer suites alone | 14332/21235 | 67.5% |
-| Backend (Python) | 3006/3320 | 90.5% |
+| Backend (Python) | 3018/3332 | 90.6% |
 
 Includes untested runtime files in `src/` and `python_engine/`; excludes TypeScript declaration files. Type-only modules remain in the inventory with zero executable lines.
 TypeScript coverage includes the UI, Electron main/preload, and shared modules, not only the renderer.
@@ -26,7 +26,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `python_engine/tokensmith_ocr.py` | 131/153 | 85.6% |
 | `python_engine/tokensmith_pdf_preparation.py` | 81/86 | 94.2% |
 | `python_engine/tokensmith_preparation_job.py` | 182/193 | 94.3% |
-| `python_engine/tokensmith_preparation.py` | 239/262 | 91.2% |
+| `python_engine/tokensmith_preparation.py` | 251/274 | 91.6% |
 | `python_engine/tokensmith_store.py` | 903/984 | 91.8% |
 | `src/main/atomic-state.ts` | 17/17 | 100.0% |
 | `src/main/collections/book-preparation.ts` | 67/67 | 100.0% |
@@ -53,7 +53,7 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 | `src/main/engine/study-engine-latency.ts` | 65/65 | 100.0% |
 | `src/main/index.ts` | 526/761 | 69.1% |
 | `src/main/python/file-access.ts` | 13/13 | 100.0% |
-| `src/main/python/python-engine-service.ts` | 775/904 | 85.7% |
+| `src/main/python/python-engine-service.ts` | 771/904 | 85.3% |
 | `src/main/security-scoped-files.ts` | 88/88 | 100.0% |
 | `src/main/selected-file-export.ts` | 12/12 | 100.0% |
 | `src/main/system/detect-device-capabilities.ts` | 59/73 | 80.8% |
@@ -176,6 +176,6 @@ Desktop execution is merged by source location, never by adding percentages. Bro
 
 </details>
 
-Measured commit: 33c60f9fa9bd446f06b46f9aeaae0754d434a100
+Measured commit: f510f79cacd89729d9529f02e0ce81fd8618b9ed
 
-[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/49586528168)
+[CI run](https://github.com/georgia-tech-db/TokenSmith/actions/runs/50988906841)
