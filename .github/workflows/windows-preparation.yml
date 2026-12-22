@@ -1,0 +1,32 @@
+name: Windows preparation
+
+on:
+  pull_request:
+    paths:
+      - 'python_engine/**'
+      - 'tests/python/test_preparation_paths.py'
+      - 'scripts/python-dev.mjs'
+      - 'scripts/python-runtime-manifest.mjs'
+      - 'requirements-runtime.txt'
+      - '.github/workflows/windows-preparation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preparation-paths:
+    name: Long preparation paths
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set up bundled Python
+        run: npm run setup:python-runtime
+      - name: Exercise long cache paths and interrupted preparation
+        run: .\app_runtime\python\python.exe -m unittest discover -s tests/python -p test_preparation_paths.py -v

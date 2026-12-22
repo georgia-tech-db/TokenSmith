@@ -1,6 +1,6 @@
 {
   "name": "tokensmith-electron",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Student-focused desktop app for local, source-backed study chat.",
   "main": "./out/main/index.js",
   "private": true,
